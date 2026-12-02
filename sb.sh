@@ -333,6 +333,22 @@ rewrite_uri_for_relay() {
     printf '%s@%s:%s%s#%s\n' "$prefix" "$host_fmt" "$relay_port" "$rest" "$node_name"
 }
 
+get_cert_sha256_pin() {
+    local sni="${1:-bing.com}"
+    local safe_sni crt_file=""
+    safe_sni=$(printf '%s' "$sni" | tr -cd 'A-Za-z0-9._-')
+    [[ -n "$safe_sni" ]] || safe_sni="selfsigned"
+
+    if [[ -f "${CERT_DIR}/${safe_sni}.crt" ]]; then
+        crt_file="${CERT_DIR}/${safe_sni}.crt"
+    elif [[ -f "${CERT_DIR}/hy2.crt" ]]; then
+        crt_file="${CERT_DIR}/hy2.crt"
+    fi
+    [[ -n "$crt_file" ]] || return 0
+    openssl x509 -noout -fingerprint -sha256 -in "$crt_file" 2>/dev/null \
+        | sed -E 's/^.*=//' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]' || true
+}
+
 build_node_url() {
     local meta_file="$1"
     local server_ip="${2:-}"
@@ -358,15 +374,18 @@ build_node_url() {
                 "$PASSWORD" "$host_fmt" "$PORT" "$SNI" "$TAG"
             ;;
         hy2)
-            printf 'hysteria2://%s@%s:%s?sni=%s&insecure=1#%s\n' \
-                "$PASSWORD" "$host_fmt" "$PORT" "$SNI" "$TAG"
+            local pin_sha256 pin_param=""
+            pin_sha256=$(get_cert_sha256_pin "$SNI")
+            [[ -n "$pin_sha256" ]] && pin_param="&pinSHA256=${pin_sha256}"
+            printf 'hysteria2://%s@%s:%s/?sni=%s&alpn=h3&insecure=1&allowInsecure=1%s#%s\n' \
+                "$PASSWORD" "$host_fmt" "$PORT" "$SNI" "$pin_param" "$TAG"
             ;;
         tuic)
-            printf 'tuic://%s:%s@%s:%s?congestion_control=bbr&alpn=h3&sni=%s&udp_relay_mode=native&allow_insecure=1#%s\n' \
+            printf 'tuic://%s:%s@%s:%s?congestion_control=bbr&alpn=h3&sni=%s&udp_relay_mode=native&allow_insecure=1&insecure=1#%s\n' \
                 "$UUID" "$PASSWORD" "$host_fmt" "$PORT" "$SNI" "$TAG"
             ;;
         trojan)
-            printf 'trojan://%s@%s:%s?security=tls&sni=%s&allowInsecure=1&type=tcp#%s\n' \
+            printf 'trojan://%s@%s:%s?security=tls&sni=%s&fp=chrome&allowInsecure=1&insecure=1&type=tcp#%s\n' \
                 "$PASSWORD" "$host_fmt" "$PORT" "$SNI" "$TAG"
             ;;
         ss)
