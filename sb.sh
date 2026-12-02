@@ -189,7 +189,7 @@ validate_and_reload() {
 }
 
 reset_meta_vars() {
-    TYPE="" TAG="" PORT="" UUID="" PUBLIC_KEY="" SHORT_ID="" SNI=""
+    TYPE="" TAG="" PORT="" UUID="" PRIVATE_KEY="" PUBLIC_KEY="" SHORT_ID="" SNI=""
     PASSWORD="" METHOD="" WS_PATH="" TARGET_HOST="" TARGET_PORT="" NETWORK="" RELAY_URL=""
 }
 
@@ -382,6 +382,347 @@ build_node_url() {
     esac
 }
 
+get_item_fw_proto() {
+    case "$TYPE" in
+        reality|anytls|trojan|vmess) echo "tcp" ;;
+        hy2|tuic)                    echo "udp" ;;
+        ss)                          echo "both" ;;
+        relay)                       echo "${NETWORK:-tcp}" ;;
+        *)                           echo "tcp" ;;
+    esac
+}
+
+get_item_summary() {
+    case "$TYPE" in
+        reality) echo "SNI=${SNI} (TCP)" ;;
+        anytls)  echo "SNI=${SNI} (TCP)" ;;
+        hy2)     echo "SNI=${SNI} (UDP)" ;;
+        tuic)    echo "SNI=${SNI} (UDP/BBR)" ;;
+        trojan)  echo "SNI=${SNI} (TCP)" ;;
+        ss)      echo "${METHOD} (TCP+UDP)" ;;
+        vmess)   echo "WS=${WS_PATH:-/ws} (TCP)" ;;
+        relay)   echo "-> ${TARGET_HOST}:${TARGET_PORT} (${NETWORK:-tcp})" ;;
+        *)       echo "" ;;
+    esac
+}
+
+ensure_reality_private_key() {
+    local old_tag="$1"
+    if [[ -n "$PRIVATE_KEY" ]]; then
+        return 0
+    fi
+    local old_conf="${CONF_DIR}/${old_tag}.json"
+    if [[ -f "$old_conf" ]]; then
+        PRIVATE_KEY=$(sed -nE 's/.*"private_key"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$old_conf" | head -n1 || true)
+    fi
+    [[ -n "$PRIVATE_KEY" ]]
+}
+
+render_item_conf() {
+    local conf_file="$1"
+    case "$TYPE" in
+        reality)
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "uuid": "${UUID}",
+          "flow": "xtls-rprx-vision"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "${SNI}",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "${SNI}",
+            "server_port": 443
+          },
+          "private_key": "${PRIVATE_KEY}",
+          "short_id": [
+            "${SHORT_ID}"
+          ]
+        }
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        anytls)
+            ensure_self_signed_cert "$SNI"
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "anytls",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "name": "${TAG}",
+          "password": "${PASSWORD}"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "${SNI}",
+        "certificate_path": "${CERT_CRT_PATH}",
+        "key_path": "${CERT_KEY_PATH}"
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        hy2)
+            ensure_self_signed_cert "$SNI"
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "hysteria2",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "password": "${PASSWORD}"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "certificate_path": "${CERT_CRT_PATH}",
+        "key_path": "${CERT_KEY_PATH}"
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        tuic)
+            ensure_self_signed_cert "$SNI"
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "tuic",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "name": "${TAG}",
+          "uuid": "${UUID}",
+          "password": "${PASSWORD}"
+        }
+      ],
+      "congestion_control": "bbr",
+      "auth_timeout": "3s",
+      "zero_rtt_handshake": false,
+      "heartbeat": "10s",
+      "tls": {
+        "enabled": true,
+        "alpn": [
+          "h3"
+        ],
+        "certificate_path": "${CERT_CRT_PATH}",
+        "key_path": "${CERT_KEY_PATH}"
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        trojan)
+            ensure_self_signed_cert "$SNI"
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "trojan",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "name": "${TAG}",
+          "password": "${PASSWORD}"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "${SNI}",
+        "certificate_path": "${CERT_CRT_PATH}",
+        "key_path": "${CERT_KEY_PATH}"
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        ss)
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "shadowsocks",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "method": "${METHOD}",
+      "password": "${PASSWORD}"
+    }
+  ]
+}
+EOF
+            ;;
+        vmess)
+            cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "vmess",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "users": [
+        {
+          "name": "${TAG}",
+          "uuid": "${UUID}",
+          "alterId": 0
+        }
+      ],
+      "transport": {
+        "type": "ws",
+        "path": "${WS_PATH:-/ws}"
+      }
+    }
+  ]
+}
+EOF
+            ;;
+        relay)
+            if [[ "${NETWORK:-tcp}" == "both" ]]; then
+                cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "override_address": "${TARGET_HOST}",
+      "override_port": ${TARGET_PORT}
+    }
+  ]
+}
+EOF
+            else
+                cat > "$conf_file" << EOF
+{
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "${TAG}",
+      "listen": "::",
+      "listen_port": ${PORT},
+      "network": "${NETWORK:-tcp}",
+      "override_address": "${TARGET_HOST}",
+      "override_port": ${TARGET_PORT}
+    }
+  ]
+}
+EOF
+            fi
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+save_item_meta() {
+    local meta_file="$1"
+    {
+        write_kv TYPE "$TYPE"
+        write_kv TAG "$TAG"
+        write_kv PORT "$PORT"
+        [[ -n "$UUID" ]]        && write_kv UUID "$UUID"
+        [[ -n "$PRIVATE_KEY" ]] && write_kv PRIVATE_KEY "$PRIVATE_KEY"
+        [[ -n "$PUBLIC_KEY" ]]  && write_kv PUBLIC_KEY "$PUBLIC_KEY"
+        [[ -n "$SHORT_ID" ]]    && write_kv SHORT_ID "$SHORT_ID"
+        [[ -n "$SNI" ]]         && write_kv SNI "$SNI"
+        [[ -n "$PASSWORD" ]]    && write_kv PASSWORD "$PASSWORD"
+        [[ -n "$METHOD" ]]      && write_kv METHOD "$METHOD"
+        [[ -n "$WS_PATH" ]]     && write_kv WS_PATH "$WS_PATH"
+        [[ -n "$TARGET_HOST" ]] && write_kv TARGET_HOST "$TARGET_HOST"
+        [[ -n "$TARGET_PORT" ]] && write_kv TARGET_PORT "$TARGET_PORT"
+        [[ -n "$NETWORK" ]]     && write_kv NETWORK "$NETWORK"
+        [[ "$TYPE" == "relay" ]] && write_kv RELAY_URL "$RELAY_URL"
+        true
+    } > "$meta_file"
+    chmod 600 "$meta_file"
+}
+
+apply_item_update() {
+    local old_tag="$1"
+    local old_port="$2"
+    local old_conf="${CONF_DIR}/${old_tag}.json"
+    local old_meta="${META_DIR}/${old_tag}.env"
+    local new_conf="${CONF_DIR}/${TAG}.json"
+    local new_meta="${META_DIR}/${TAG}.env"
+    local bak_dir
+    bak_dir=$(mktemp -d)
+
+    [[ -f "$old_conf" ]] && cp "$old_conf" "${bak_dir}/old.json"
+    [[ -f "$old_meta" ]] && cp "$old_meta" "${bak_dir}/old.env"
+
+    if [[ "$TYPE" == "reality" ]]; then
+        if ! ensure_reality_private_key "$old_tag"; then
+            rm -rf "$bak_dir"
+            err "未能读取原 Reality PrivateKey，无法修改"
+            return 1
+        fi
+    fi
+
+    if [[ "$old_tag" != "$TAG" ]]; then
+        rm -f "$old_conf" "$old_meta"
+    fi
+
+    render_item_conf "$new_conf"
+    save_item_meta "$new_meta"
+
+    if ! validate_and_reload; then
+        rm -f "$new_conf" "$new_meta"
+        [[ -f "${bak_dir}/old.json" ]] && cp "${bak_dir}/old.json" "$old_conf"
+        [[ -f "${bak_dir}/old.env" ]]  && cp "${bak_dir}/old.env" "$old_meta" && chmod 600 "$old_meta"
+        rm -rf "$bak_dir"
+        validate_and_reload >/dev/null 2>&1 || true
+        err "配置校验或重启失败，已自动回滚原配置"
+        return 1
+    fi
+    rm -rf "$bak_dir"
+
+    local fw_proto
+    fw_proto=$(get_item_fw_proto)
+    if [[ "$old_port" != "$PORT" ]]; then
+        close_firewall_port "$old_port"
+        open_firewall_port "$PORT" "$fw_proto"
+    else
+        open_firewall_port "$PORT" "$fw_proto"
+    fi
+    return 0
+}
+
 # ------------------------------------------------------------------------------
 # 添加代理节点
 # ------------------------------------------------------------------------------
@@ -473,6 +814,7 @@ EOF
         write_kv TAG "$tag"
         write_kv PORT "$port"
         write_kv UUID "$uuid"
+        write_kv PRIVATE_KEY "$priv_key"
         write_kv PUBLIC_KEY "$pub_key"
         write_kv SHORT_ID "$short_id"
         write_kv SNI "$sni"
@@ -1515,15 +1857,368 @@ cmd_uninstall() {
     ok "sing-box 及全部相关数据已彻底清除"
 }
 
+# ------------------------------------------------------------------------------
+# 修改节点与中转配置
+# ------------------------------------------------------------------------------
+
+EDITED_TAG=""
+
+edit_item_port() {
+    check_core
+    ensure_dirs
+    local old_tag="$1"
+    local meta_file="${META_DIR}/${old_tag}.env"
+    [[ -f "$meta_file" ]] || { err "未找到配置: ${old_tag}"; return 1; }
+
+    load_meta "$meta_file"
+    local old_port="$PORT"
+    local new_port=""
+    read -rp "新监听端口 [当前: ${old_port}，回车取消]: " new_port
+    new_port=$(trim_str "$new_port")
+    [[ -n "$new_port" ]] || { info "已取消修改"; return 0; }
+    [[ "$new_port" != "$old_port" ]] || { info "端口未变化"; return 0; }
+
+    is_valid_port "$new_port" || { err "无效端口号: ${new_port}"; return 1; }
+    if is_port_in_use "$new_port"; then
+        err "端口 ${new_port} 已被占用，请更换端口"
+        return 1
+    fi
+
+    PORT="$new_port"
+    TAG="${TYPE}-${new_port}"
+
+    # 中转改端口时同步更新已保存的单节点链接
+    if [[ "$TYPE" == "relay" && -n "$RELAY_URL" && "$RELAY_URL" == *://* ]]; then
+        local r_host="" r_name=""
+        if parse_uri_target "$RELAY_URL"; then
+            r_host="$PARSED_HOST"
+        fi
+        [[ -n "$r_host" ]] || r_host=$(get_public_ip)
+        if [[ "$RELAY_URL" == *#* ]]; then
+            r_name="${RELAY_URL#*#}"
+        else
+            r_name="Relay-${new_port}"
+        fi
+        if [[ -n "$r_host" ]]; then
+            local updated_url
+            updated_url=$(rewrite_uri_for_relay "$RELAY_URL" "$r_host" "$new_port" "$r_name" || true)
+            [[ "$updated_url" == *://* ]] && RELAY_URL="$updated_url"
+        fi
+    fi
+
+    if ! apply_item_update "$old_tag" "$old_port"; then
+        return 1
+    fi
+
+    EDITED_TAG="$TAG"
+    ok "端口已修改: ${old_port} -> ${PORT} (${TAG})"
+    local new_link
+    new_link=$(build_node_url "${META_DIR}/${TAG}.env")
+    if [[ -n "$new_link" ]]; then
+        echo ""
+        echo -e "${GREEN}最新分享链接:${PLAIN}"
+        echo "$new_link"
+    fi
+}
+
+gen_ss_password_for_method() {
+    local method="$1"
+    case "$method" in
+        2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305)
+            "$SB_BIN" generate rand --base64 32
+            ;;
+        *)
+            "$SB_BIN" generate rand --base64 16
+            ;;
+    esac
+}
+
+edit_node_params() {
+    check_core
+    ensure_dirs
+    local cur_tag="$1"
+    local meta_file="${META_DIR}/${cur_tag}.env"
+    [[ -f "$meta_file" ]] || { err "未找到配置: ${cur_tag}"; return 1; }
+
+    load_meta "$meta_file"
+    local old_port="$PORT"
+    local ch=""
+
+    echo ""
+    echo -e "${BOLD}修改协议参数 (${TAG} · ${TYPE}):${PLAIN}"
+    case "$TYPE" in
+        reality)
+            echo "  1) 修改 SNI 伪装域名 (当前: ${SNI})"
+            echo "  2) 重置 UUID / ShortID / Reality 密钥对"
+            echo "  0) 返回"
+            read -rp "请选择 [1-2]: " ch
+            case "$ch" in
+                1)
+                    echo "常用参考: www.apple.com / www.microsoft.com / itunes.apple.com / addons.mozilla.org"
+                    local new_sni
+                    read -rp "新的 SNI 域名 [当前: ${SNI}]: " new_sni
+                    new_sni=$(trim_str "$new_sni")
+                    [[ -n "$new_sni" && "$new_sni" != "$SNI" ]] || { info "未作修改"; return 0; }
+                    SNI="$new_sni"
+                    ;;
+                2)
+                    local keypair
+                    UUID=$("$SB_BIN" generate uuid)
+                    keypair=$("$SB_BIN" generate reality-keypair)
+                    PRIVATE_KEY=$(printf '%s\n' "$keypair" | awk '/PrivateKey/ {print $2}')
+                    PUBLIC_KEY=$(printf '%s\n' "$keypair" | awk '/PublicKey/ {print $2}')
+                    SHORT_ID=$("$SB_BIN" generate rand --hex 8)
+                    [[ -n "$PRIVATE_KEY" && -n "$PUBLIC_KEY" ]] || { err "生成 Reality 密钥对失败"; return 1; }
+                    ;;
+                0|"") return 0 ;;
+                *) warn "无效选项"; return 0 ;;
+            esac
+            ;;
+        anytls|hy2|trojan)
+            echo "  1) 修改 SNI 伪装域名 (当前: ${SNI})"
+            echo "  2) 重置密码"
+            echo "  0) 返回"
+            read -rp "请选择 [1-2]: " ch
+            case "$ch" in
+                1)
+                    local new_sni
+                    read -rp "新的 SNI 域名 [当前: ${SNI}]: " new_sni
+                    new_sni=$(trim_str "$new_sni")
+                    [[ -n "$new_sni" && "$new_sni" != "$SNI" ]] || { info "未作修改"; return 0; }
+                    SNI="$new_sni"
+                    ;;
+                2)
+                    PASSWORD=$("$SB_BIN" generate rand --hex 16)
+                    ;;
+                0|"") return 0 ;;
+                *) warn "无效选项"; return 0 ;;
+            esac
+            ;;
+        tuic)
+            echo "  1) 修改 SNI 伪装域名 (当前: ${SNI})"
+            echo "  2) 重置 UUID 与密码"
+            echo "  0) 返回"
+            read -rp "请选择 [1-2]: " ch
+            case "$ch" in
+                1)
+                    local new_sni
+                    read -rp "新的 SNI 域名 [当前: ${SNI}]: " new_sni
+                    new_sni=$(trim_str "$new_sni")
+                    [[ -n "$new_sni" && "$new_sni" != "$SNI" ]] || { info "未作修改"; return 0; }
+                    SNI="$new_sni"
+                    ;;
+                2)
+                    UUID=$("$SB_BIN" generate uuid)
+                    PASSWORD=$("$SB_BIN" generate rand --hex 16)
+                    ;;
+                0|"") return 0 ;;
+                *) warn "无效选项"; return 0 ;;
+            esac
+            ;;
+        ss)
+            echo "  1) 切换加密方式 (当前: ${METHOD})"
+            echo "  2) 重置密码"
+            echo "  0) 返回"
+            read -rp "请选择 [1-2]: " ch
+            case "$ch" in
+                1)
+                    echo "可选加密方式:"
+                    echo "  1) 2022-blake3-aes-128-gcm (默认)"
+                    echo "  2) 2022-blake3-aes-256-gcm"
+                    echo "  3) 2022-blake3-chacha20-poly1305"
+                    read -rp "请选择 [1-3]: " mc
+                    case "$mc" in
+                        1) METHOD="2022-blake3-aes-128-gcm" ;;
+                        2) METHOD="2022-blake3-aes-256-gcm" ;;
+                        3) METHOD="2022-blake3-chacha20-poly1305" ;;
+                        *) info "已取消修改"; return 0 ;;
+                    esac
+                    PASSWORD=$(gen_ss_password_for_method "$METHOD")
+                    ;;
+                2)
+                    PASSWORD=$(gen_ss_password_for_method "$METHOD")
+                    ;;
+                0|"") return 0 ;;
+                *) warn "无效选项"; return 0 ;;
+            esac
+            ;;
+        vmess)
+            echo "  1) 修改 WebSocket 路径 (当前: ${WS_PATH:-/ws})"
+            echo "  2) 重置 UUID"
+            echo "  0) 返回"
+            read -rp "请选择 [1-2]: " ch
+            case "$ch" in
+                1)
+                    local new_path
+                    read -rp "新的 WS 路径 [当前: ${WS_PATH:-/ws}]: " new_path
+                    new_path=$(trim_str "$new_path")
+                    [[ -n "$new_path" ]] || { info "未作修改"; return 0; }
+                    [[ "$new_path" == /* ]] || new_path="/${new_path}"
+                    WS_PATH="$new_path"
+                    ;;
+                2)
+                    UUID=$("$SB_BIN" generate uuid)
+                    ;;
+                0|"") return 0 ;;
+                *) warn "无效选项"; return 0 ;;
+            esac
+            ;;
+        *)
+            warn "该类型暂不支持修改协议参数"
+            return 0
+            ;;
+    esac
+
+    if ! apply_item_update "$cur_tag" "$old_port"; then
+        return 1
+    fi
+
+    EDITED_TAG="$TAG"
+    ok "协议参数已更新 (${TAG})"
+    echo ""
+    echo -e "${GREEN}最新分享链接:${PLAIN}"
+    build_node_url "${META_DIR}/${TAG}.env"
+}
+
+edit_relay_params() {
+    check_core
+    ensure_dirs
+    local cur_tag="$1"
+    local meta_file="${META_DIR}/${cur_tag}.env"
+    [[ -f "$meta_file" ]] || { err "未找到配置: ${cur_tag}"; return 1; }
+
+    load_meta "$meta_file"
+    local old_port="$PORT"
+    local ch=""
+
+    echo ""
+    echo -e "${BOLD}修改中转配置 (${TAG} · :${PORT} -> ${TARGET_HOST}:${TARGET_PORT} · ${NETWORK:-tcp}):${PLAIN}"
+    echo "  1) 粘贴新落地链接 (自动更新转发目标与单节点链接)"
+    echo "  2) 手动修改落地机地址 / 端口 / 转发协议"
+    echo "  3) 修改节点名称或中转机对外 IP/域名"
+    echo "  0) 返回"
+    read -rp "请选择 [1-3]: " ch
+
+    case "$ch" in
+        1)
+            local orig_url my_host node_name default_name
+            read -rp "粘贴新的落地机分享链接: " orig_url
+            orig_url=$(trim_str "$orig_url")
+            [[ -n "$orig_url" ]] || { info "已取消修改"; return 0; }
+            if ! parse_uri_target "$orig_url"; then
+                err "链接格式无法解析，请粘贴完整的分享链接"
+                return 1
+            fi
+            TARGET_HOST="$PARSED_HOST"
+            TARGET_PORT="$PARSED_PORT"
+            NETWORK="$PARSED_NET"
+            info "已识别落地机: ${PARSED_SCHEME} -> ${TARGET_HOST}:${TARGET_PORT} (${NETWORK})"
+
+            default_name="Relay-${PORT}"
+            [[ "$RELAY_URL" == *#* ]] && default_name="${RELAY_URL#*#}"
+            read -rp "节点名称 [默认: ${default_name}]: " node_name
+            node_name=$(trim_str "${node_name:-$default_name}")
+
+            my_host=$(get_public_ip)
+            read -rp "中转机对外 IP 或域名 [默认: ${my_host}]: " input_host
+            input_host=$(trim_str "$input_host")
+            my_host="${input_host:-$my_host}"
+            if [[ -n "$my_host" ]]; then
+                RELAY_URL=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$PORT" "$node_name" || true)
+            fi
+            ;;
+        2)
+            local new_host new_tport net_choice
+            read -rp "落地机 IP 或域名 [当前: ${TARGET_HOST}]: " new_host
+            new_host=$(trim_str "$new_host")
+            TARGET_HOST="${new_host:-$TARGET_HOST}"
+
+            read -rp "落地机端口 [当前: ${TARGET_PORT}]: " new_tport
+            new_tport=$(trim_str "$new_tport")
+            new_tport="${new_tport:-$TARGET_PORT}"
+            is_valid_port "$new_tport" || { err "无效端口号: ${new_tport}"; return 1; }
+            TARGET_PORT="$new_tport"
+
+            echo "转发协议类型 [当前: ${NETWORK:-tcp}]:"
+            echo "  1) 仅 TCP"
+            echo "  2) 仅 UDP"
+            echo "  3) TCP + UDP"
+            read -rp "请选择 [回车保持不变]: " net_choice
+            case "$net_choice" in
+                1) NETWORK="tcp" ;;
+                2) NETWORK="udp" ;;
+                3) NETWORK="both" ;;
+                "") ;;
+                *) warn "无效选项，保持原协议" ;;
+            esac
+            ;;
+        3)
+            [[ -n "$RELAY_URL" && "$RELAY_URL" == *://* ]] || { err "当前尚未绑定落地链接，请先选 1 粘贴落地链接"; return 1; }
+            local cur_host="" cur_name="Relay-${PORT}" new_host new_name
+            parse_uri_target "$RELAY_URL" && cur_host="$PARSED_HOST"
+            [[ -n "$cur_host" ]] || cur_host=$(get_public_ip)
+            [[ "$RELAY_URL" == *#* ]] && cur_name="${RELAY_URL#*#}"
+
+            read -rp "中转机对外 IP 或域名 [当前: ${cur_host}]: " new_host
+            new_host=$(trim_str "$new_host")
+            new_host="${new_host:-$cur_host}"
+
+            read -rp "节点名称 [当前: ${cur_name}]: " new_name
+            new_name=$(trim_str "$new_name")
+            new_name="${new_name:-$cur_name}"
+
+            local updated_url
+            if ! updated_url=$(rewrite_uri_for_relay "$RELAY_URL" "$new_host" "$PORT" "$new_name") || [[ "$updated_url" != *://* ]]; then
+                err "改写链接失败"
+                return 1
+            fi
+            RELAY_URL="$updated_url"
+            save_item_meta "$meta_file"
+            ok "中转节点链接已更新"
+            echo ""
+            echo -e "${GREEN}最新中转单节点链接:${PLAIN}"
+            echo "$RELAY_URL"
+            return 0
+            ;;
+        0|"") return 0 ;;
+        *) warn "无效选项"; return 0 ;;
+    esac
+
+    if ! apply_item_update "$cur_tag" "$old_port"; then
+        return 1
+    fi
+
+    EDITED_TAG="$TAG"
+    ok "中转配置已更新 (${TAG}: :${PORT} -> ${TARGET_HOST}:${TARGET_PORT}, ${NETWORK})"
+    if [[ -n "$RELAY_URL" && "$RELAY_URL" == *://* ]]; then
+        echo ""
+        echo -e "${GREEN}最新中转单节点链接:${PLAIN}"
+        echo "$RELAY_URL"
+    fi
+}
+
+cmd_edit() {
+    check_core
+    ensure_dirs
+    local target="${1:-}"
+    if [[ -n "$target" ]]; then
+        [[ -f "${META_DIR}/${target}.env" ]] || { err "未找到配置: ${target}"; return 1; }
+        menu_manage_single_item "$target"
+    else
+        menu_manage_items
+    fi
+}
+
 cmd_help() {
     cat << 'EOF'
 用法: sb [command] [args...]
 
 常用命令:
-  sb                                       打开交互式管理菜单
+  sb                                       打开交互式管理面板
   sb list                                  查看所有节点和中转规则
   sb url [tag]                             查看分享链接 (含中转单节点链接)
   sb info [tag]                            查看详细配置参数
+  sb edit [tag]                            交互式管理/修改节点或中转配置
 
 添加节点:
   sb add reality [port] [sni]              添加 VLESS + REALITY (Vision) 节点
@@ -1554,6 +2249,175 @@ EOF
 # 交互式菜单
 # ------------------------------------------------------------------------------
 
+# 返回值: 0=留在当前菜单, 2=直接回主菜单; q 退出程序
+pause_prompt() {
+    local mode="${1:-sub}"
+    echo ""
+    local ans=""
+    if [[ "$mode" == "main" ]]; then
+        read -rp "按回车返回主菜单，输入 q 退出: " ans
+        case "$ans" in
+            q|Q|exit) exit 0 ;;
+            *)        return 0 ;;
+        esac
+    else
+        read -rp "按回车继续，输入 m 返回主菜单，q 退出: " ans
+        case "$ans" in
+            q|Q|exit) exit 0 ;;
+            m|M)      return 2 ;;
+            *)        return 0 ;;
+        esac
+    fi
+}
+
+menu_manage_single_item() {
+    local cur_tag="$1"
+    while true; do
+        local meta_file="${META_DIR}/${cur_tag}.env"
+        [[ -f "$meta_file" ]] || return 0
+        load_meta "$meta_file"
+
+        local summary
+        summary=$(get_item_summary)
+        echo ""
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        if [[ "$TYPE" == "relay" ]]; then
+            echo -e "  ${BOLD}中转: ${TAG}${PLAIN}  ${DIM}(:${PORT} ${summary})${PLAIN}"
+        else
+            echo -e "  ${BOLD}节点: ${TAG}${PLAIN}  ${DIM}(${TYPE} · :${PORT} · ${summary})${PLAIN}"
+        fi
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 查看分享链接"
+        echo -e "  ${GREEN}2.${PLAIN} 查看完整参数"
+        echo -e "  ${GREEN}3.${PLAIN} 修改监听端口"
+        if [[ "$TYPE" == "relay" ]]; then
+            echo -e "  ${GREEN}4.${PLAIN} 修改中转配置"
+        else
+            echo -e "  ${GREEN}4.${PLAIN} 修改协议参数"
+        fi
+        echo -e "  ${RED}5.${PLAIN} 删除此项"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0. 返回列表   m. 主菜单   q. 退出${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        read -rp "请输入选项: " ch
+
+        case "$ch" in
+            1)
+                cmd_url "$cur_tag" || true
+                local pr=0
+                pause_prompt sub || pr=$?
+                [[ $pr -eq 2 ]] && return 2
+                ;;
+            2)
+                cmd_info "$cur_tag" || true
+                local pr=0
+                pause_prompt sub || pr=$?
+                [[ $pr -eq 2 ]] && return 2
+                ;;
+            3)
+                EDITED_TAG=""
+                if edit_item_port "$cur_tag"; then
+                    [[ -n "$EDITED_TAG" ]] && cur_tag="$EDITED_TAG"
+                fi
+                local pr=0
+                pause_prompt sub || pr=$?
+                [[ $pr -eq 2 ]] && return 2
+                ;;
+            4)
+                EDITED_TAG=""
+                if [[ "$TYPE" == "relay" ]]; then
+                    edit_relay_params "$cur_tag" || true
+                else
+                    edit_node_params "$cur_tag" || true
+                fi
+                [[ -n "$EDITED_TAG" ]] && cur_tag="$EDITED_TAG"
+                local pr=0
+                pause_prompt sub || pr=$?
+                [[ $pr -eq 2 ]] && return 2
+                ;;
+            5)
+                read -rp "确认删除 ${cur_tag}？[y/N]: " del_confirm
+                case "$del_confirm" in
+                    y|Y|yes|YES)
+                        cmd_del "$cur_tag" || true
+                        local pr=0
+                        pause_prompt sub || pr=$?
+                        [[ $pr -eq 2 ]] && return 2
+                        return 0
+                        ;;
+                    *)
+                        info "已取消删除"
+                        ;;
+                esac
+                ;;
+            0|"") return 0 ;;
+            m|M)  return 2 ;;
+            q|Q|exit) exit 0 ;;
+            *) warn "无效选项: ${ch}" ;;
+        esac
+    done
+}
+
+menu_manage_items() {
+    ensure_dirs
+    while true; do
+        local items=() f idx=1
+        echo ""
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${BOLD}节点与中转管理${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+
+        for f in "${META_DIR}"/*.env; do
+            [[ -e "$f" ]] || continue
+            load_meta "$f"
+            [[ "$TYPE" == "relay" ]] && continue
+            items+=("$TAG")
+            printf "  ${GREEN}%2d.${PLAIN} %-16s %-8s :%-6s ${DIM}%s${PLAIN}\n" \
+                "$idx" "$TAG" "$TYPE" "$PORT" "$(get_item_summary)"
+            ((++idx))
+        done
+
+        for f in "${META_DIR}"/*.env; do
+            [[ -e "$f" ]] || continue
+            load_meta "$f"
+            [[ "$TYPE" != "relay" ]] && continue
+            items+=("$TAG")
+            printf "  ${YELLOW}%2d.${PLAIN} %-16s %-8s :%-6s ${DIM}%s${PLAIN}\n" \
+                "$idx" "$TAG" "relay" "$PORT" "$(get_item_summary)"
+            ((++idx))
+        done
+
+        if [[ ${#items[@]} -eq 0 ]]; then
+            echo -e "  ${DIM}(暂无节点或中转，可在主菜单选 2 或 3 添加)${PLAIN}"
+        fi
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}输入编号管理单项   a. 全部链接   0. 主菜单   q. 退出${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        read -rp "请输入选项: " ch
+
+        case "$ch" in
+            0|"") return 0 ;;
+            q|Q|exit) exit 0 ;;
+            a|A)
+                cmd_url || true
+                local pr=0
+                pause_prompt sub || pr=$?
+                [[ $pr -eq 2 ]] && return 0
+                ;;
+            *)
+                if [[ "$ch" =~ ^[0-9]+$ ]] && (( ch >= 1 && ch <= ${#items[@]} )); then
+                    local selected="${items[$((ch - 1))]}"
+                    local mr=0
+                    menu_manage_single_item "$selected" || mr=$?
+                    [[ $mr -eq 2 ]] && return 0
+                else
+                    warn "无效选项: ${ch}"
+                fi
+                ;;
+        esac
+    done
+}
+
 menu_add_node() {
     echo ""
     echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
@@ -1566,62 +2430,78 @@ menu_add_node() {
     echo -e "  ${GREEN}5.${PLAIN} Trojan               ${DIM}TCP${PLAIN}"
     echo -e "  ${GREEN}6.${PLAIN} Shadowsocks 2022     ${DIM}TCP+UDP${PLAIN}"
     echo -e "  ${GREEN}7.${PLAIN} VMess + WS           ${DIM}TCP${PLAIN}"
-    echo -e "  ${DIM}0. 返回${PLAIN}"
+    echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
     echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
     read -rp "请选择 [1-7]: " ch
     case "$ch" in
-        1) cmd_add_reality ;;
-        2) cmd_add_anytls ;;
-        3) cmd_add_hy2 ;;
-        4) cmd_add_tuic ;;
-        5) cmd_add_trojan ;;
-        6) cmd_add_ss ;;
-        7) cmd_add_vmess ;;
+        1) cmd_add_reality || true; pause_prompt main ;;
+        2) cmd_add_anytls  || true; pause_prompt main ;;
+        3) cmd_add_hy2     || true; pause_prompt main ;;
+        4) cmd_add_tuic    || true; pause_prompt main ;;
+        5) cmd_add_trojan  || true; pause_prompt main ;;
+        6) cmd_add_ss      || true; pause_prompt main ;;
+        7) cmd_add_vmess   || true; pause_prompt main ;;
         0|"") return 0 ;;
+        q|Q|exit) exit 0 ;;
         *) warn "无效选项" ;;
     esac
 }
 
 menu_service() {
-    echo ""
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${BOLD}服务管理${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${GREEN}1.${PLAIN} 启动 / 重启 sing-box"
-    echo -e "  ${GREEN}2.${PLAIN} 停止 sing-box"
-    echo -e "  ${GREEN}3.${PLAIN} 查看运行状态"
-    echo -e "  ${GREEN}4.${PLAIN} 查看最近 30 条日志"
-    echo -e "  ${GREEN}5.${PLAIN} 校验全部配置文件"
-    echo -e "  ${DIM}0. 返回${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    read -rp "请选择 [1-5]: " ch
-    case "$ch" in
-        1) check_core && validate_and_reload && ok "已重启 sing-box" ;;
-        2) systemctl stop sing-box && ok "已停止 sing-box" ;;
-        3) systemctl status sing-box --no-pager || true ;;
-        4) journalctl -u sing-box -n 30 --no-pager || true ;;
-        5) "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR" && ok "配置校验通过" ;;
-        0|"") return 0 ;;
-        *) warn "无效选项" ;;
-    esac
+    while true; do
+        echo ""
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${BOLD}服务管理${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 启动 / 重启 sing-box"
+        echo -e "  ${GREEN}2.${PLAIN} 停止 sing-box"
+        echo -e "  ${GREEN}3.${PLAIN} 查看运行状态"
+        echo -e "  ${GREEN}4.${PLAIN} 查看最近 30 条日志"
+        echo -e "  ${GREEN}5.${PLAIN} 校验全部配置文件"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        read -rp "请选择 [1-5]: " ch
+        case "$ch" in
+            1) check_core && validate_and_reload && ok "已重启 sing-box" || true ;;
+            2) systemctl stop sing-box && ok "已停止 sing-box" || true ;;
+            3) systemctl status sing-box --no-pager || true ;;
+            4) journalctl -u sing-box -n 30 --no-pager || true ;;
+            5) "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR" && ok "配置校验通过" || true ;;
+            0|"") return 0 ;;
+            q|Q|exit) exit 0 ;;
+            *) warn "无效选项"; continue ;;
+        esac
+        local pr=0
+        pause_prompt sub || pr=$?
+        [[ $pr -eq 2 ]] && return 0
+    done
 }
 
 menu_security() {
-    echo ""
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${BOLD}BBR 与白名单${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${GREEN}1.${PLAIN} 开启 TCP BBR 加速"
-    echo -e "  ${GREEN}2.${PLAIN} 配置端口 IP 白名单"
-    echo -e "  ${DIM}0. 返回${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    read -rp "请选择 [1-2]: " ch
-    case "$ch" in
-        1) cmd_bbr ;;
-        2) cmd_whitelist ;;
-        0|"") return 0 ;;
-        *) warn "无效选项" ;;
-    esac
+    while true; do
+        echo ""
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${BOLD}BBR 与白名单${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 开启 TCP BBR 加速"
+        echo -e "  ${GREEN}2.${PLAIN} 配置端口 IP 白名单"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        read -rp "请选择 [1-2]: " ch
+        case "$ch" in
+            1) cmd_bbr || true ;;
+            2) cmd_whitelist || true ;;
+            0|"") return 0 ;;
+            q|Q|exit) exit 0 ;;
+            *) warn "无效选项"; continue ;;
+        esac
+        local pr=0
+        pause_prompt sub || pr=$?
+        [[ $pr -eq 2 ]] && return 0
+    done
 }
 
 count_entries() {
@@ -1665,32 +2545,30 @@ show_menu() {
         echo -e "  状态: ${st_str}   核心: ${CYAN}v${ver_str}${PLAIN}   BBR: ${bbr_str}"
         echo -e "  节点: ${BOLD}${MENU_NODE_COUNT}${PLAIN} 个       中转: ${BOLD}${MENU_RELAY_COUNT}${PLAIN} 条"
         echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 查看节点与中转"
-        echo -e "  ${GREEN}2.${PLAIN} 查看分享链接"
-        echo -e "  ${GREEN}3.${PLAIN} 添加代理节点"
-        echo -e "  ${GREEN}4.${PLAIN} 添加中转转发"
-        echo -e "  ${GREEN}5.${PLAIN} 删除节点或中转"
+        echo -e "  ${GREEN}1.${PLAIN} 节点与中转管理"
+        echo -e "  ${GREEN}2.${PLAIN} 添加代理节点"
+        echo -e "  ${GREEN}3.${PLAIN} 添加中转转发"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}6.${PLAIN} 服务管理"
-        echo -e "  ${GREEN}7.${PLAIN} BBR 与白名单"
-        echo -e "  ${GREEN}8.${PLAIN} 更新核心 / 脚本"
+        echo -e "  ${GREEN}4.${PLAIN} 服务管理"
+        echo -e "  ${GREEN}5.${PLAIN} BBR 与白名单"
+        echo -e "  ${GREEN}6.${PLAIN} 更新核心 / 脚本"
         echo -e "  ${RED}0.${PLAIN} 彻底卸载"
         echo -e "  ${DIM}q. 退出${PLAIN}"
         echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
         read -rp "请输入选项: " opt
 
         case "$opt" in
-            1|"sb list"|list)       cmd_list || true ;;
-            2|"sb url"|url)         cmd_url || true ;;
-            3|"sb add"|add)         menu_add_node || true ;;
-            4|"sb relay"|relay)     cmd_add_relay || true ;;
-            5|"sb del"|del)         cmd_del || true ;;
-            6|"sb status"|status)   menu_service || true ;;
-            7|"sb bbr"|bbr)         menu_security || true ;;
-            8|"sb update"|update)   cmd_update || true ;;
-            "sb link"|link)         cmd_link || true ;;
-            0|"sb uninstall")       cmd_uninstall || true; [[ -x "$SB_CTL" ]] || exit 0 ;;
-            q|Q|exit)               exit 0 ;;
+            1|"sb list"|list|"sb edit"|edit) menu_manage_items || true ;;
+            2|"sb add"|add)                  menu_add_node || true ;;
+            3|"sb relay"|relay)              cmd_add_relay || true; pause_prompt main ;;
+            4|"sb status"|status)            menu_service || true ;;
+            5|"sb bbr"|bbr)                  menu_security || true ;;
+            6|"sb update"|update)            cmd_update || true; pause_prompt main ;;
+            "sb url"|url)                    cmd_url || true; pause_prompt main ;;
+            "sb link"|link)                  cmd_link || true; pause_prompt main ;;
+            "sb del"|del)                    cmd_del || true; pause_prompt main ;;
+            0|"sb uninstall")                cmd_uninstall || true; [[ -x "$SB_CTL" ]] || exit 0; pause_prompt main ;;
+            q|Q|exit)                        exit 0 ;;
             *) warn "无效选项: ${opt}" ;;
         esac
     done
@@ -1710,6 +2588,7 @@ main() {
         list|ls)      cmd_list ;;
         url|link-all) cmd_url "$@" ;;
         info)         cmd_info "$@" ;;
+        edit)         cmd_edit "$@" ;;
         add)
             local sub="${1:-}"
             shift || true
