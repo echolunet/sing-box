@@ -47,13 +47,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
 
 | 协议 | 添加命令 | 传输层 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **VLESS + REALITY** | `sb add reality [端口] [SNI]` | TCP | 安装默认创建，Vision 流控，免域名/证书 |
-| **AnyTLS** | `sb add anytls [端口] [SNI]` | TCP | 需 `sing-box >= 1.12`，抗 TLS 特征，自动自签证书 |
-| **Hysteria2** | `sb add hy2 [端口] [SNI]` | UDP | QUIC 高抗丢包，自动自签证书 |
-| **TUIC v5** | `sb add tuic [端口] [SNI]` | UDP | QUIC + BBR 拥塞控制，自动自签证书 |
-| **Trojan** | `sb add trojan [端口] [SNI]` | TCP | 经典全端兼容，自动自签证书 |
-| **Shadowsocks 2022** | `sb add ss [端口]` | TCP+UDP | `2022-blake3-aes-128-gcm`，超轻量 |
-| **VMess + WS** | `sb add vmess [端口] [路径]` | TCP | 传统兼容，适合 CDN / 反代场景 |
+| **VLESS + REALITY** | `sb add reality [port] [sni]` | TCP | 安装默认创建，Vision 流控，免域名/证书 |
+| **AnyTLS** | `sb add anytls [port] [sni]` | TCP | 需 `sing-box >= 1.12`，抗 TLS 特征，自动自签证书 |
+| **Hysteria2** | `sb add hy2 [port] [sni]` | UDP | QUIC 高抗丢包，自动自签证书 |
+| **TUIC v5** | `sb add tuic [port] [sni]` | UDP | QUIC + BBR 拥塞控制，自动自签证书 |
+| **Trojan** | `sb add trojan [port] [sni]` | TCP | 经典全端兼容，自动自签证书 |
+| **Shadowsocks 2022** | `sb add ss [port]` | TCP+UDP | `2022-blake3-aes-128-gcm`，超轻量 |
+| **VMess + WS** | `sb add vmess [port] [path]` | TCP | 传统兼容，适合 CDN / 反代场景 |
 
 ---
 
@@ -78,32 +78,58 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
    sb bbr && sb relay
    ```
    粘贴第 1 步的落地机分享链接，脚本会自动识别落地机 IP、端口与协议，回车选定监听端口和节点名称后，直接生成并保存中转单节点链接。
-   - 命令行一行完成：`sb relay 'vless://...' [本机端口] [节点名]`
-   - 手动指定参数：`sb relay 40001 <落地机IP> 30001 tcp`
+   - 命令行一行完成：`sb relay 'vless://...' [port] [name]`
+   - 手动指定参数：`sb relay <port> <target_ip> <target_port> [tcp|udp|both]`
 
 3. **查看全部链接 / （可选）配置落地机白名单**
-   - 在中转机运行 `sb url` 即可同时获取中转机独立节点与中转落地单节点。
-   - 在落地机运行 `sb whitelist 30001 <中转机IP>` 让落地端口仅允许中转机访问（自动保留 SSH 端口）。
+   - 在中转机运行 `sb url`（或菜单选 `2`）即可同时获取中转机独立节点与中转落地单节点。
+   - 在落地机运行 `sb whitelist <port> <relay_ip>`（或菜单选 `7`）让落地端口仅允许中转机访问（自动保留 SSH 端口）。
 
 ---
 
-## 常用命令
+## 使用方式
 
-| 命令 | 说明 |
-| :--- | :--- |
-| `sb` | 打开交互式管理面板 |
-| `sb list` | 查看所有节点与中转规则 |
-| `sb url [tag]` | 查看分享链接（含中转单节点链接） |
-| `sb info [tag]` | 查看节点或中转完整参数 |
-| `sb add [协议]` | 添加代理节点 |
-| `sb relay [链接\|参数]` | 添加四层中转并自动生成单节点链接 |
-| `sb link` | 事后补绑或改写中转单节点链接 |
-| `sb del [tag]` | 删除节点或中转并清理端口规则 |
-| `sb bbr` | 一键开启 TCP BBR + fq |
-| `sb whitelist [端口] [IP...]` | 配置 UFW 端口来源 IP 白名单 |
-| `sb start \| stop \| restart \| status` | 服务启停与状态 |
-| `sb log \| check` | 查看实时日志 / 校验配置 |
-| `sb update \| uninstall` | 更新核心与脚本 / 彻底卸载并清除全部数据 |
+### 1. 交互菜单模式（推荐）
+
+终端直接输入 `sb` 打开管理面板，按数字键即可完成全部操作：
+
+```text
+──────────────────────────────────────────────
+  sing-box 管理面板
+  状态: ● 运行中   核心: v1.12.x   BBR: 已开启
+  节点: 1 个       中转: 1 条
+──────────────────────────────────────────────
+  1. 查看节点与中转
+  2. 查看分享链接
+  3. 添加代理节点
+  4. 添加中转转发
+  5. 删除节点或中转
+──────────────────────────────────────────────
+  6. 服务管理
+  7. BBR 与白名单
+  8. 更新核心 / 脚本
+  0. 彻底卸载
+  q. 退出
+──────────────────────────────────────────────
+```
+
+### 2. 命令行模式
+
+| 命令行 | 对应菜单 | 说明 |
+| :--- | :---: | :--- |
+| `sb` | - | 打开交互式管理面板 |
+| `sb list` | `1` | 查看所有节点与中转规则 |
+| `sb url [tag]` | `2` | 查看分享链接（含中转单节点链接） |
+| `sb info [tag]` | - | 查看节点或中转完整参数 |
+| `sb add [protocol]` | `3` | 添加代理节点 |
+| `sb relay [url\|args]` | `4` | 添加四层中转并自动生成单节点链接 |
+| `sb link` | - | 事后补绑或改写中转单节点链接 |
+| `sb del [tag]` | `5` | 删除节点或中转并清理端口规则 |
+| `sb start \| stop \| restart \| status \| log \| check` | `6` | 服务启停、状态、日志与配置校验 |
+| `sb bbr` | `7` | 一键开启 TCP BBR + fq |
+| `sb whitelist [port] [ip...]` | `7` | 配置 UFW 端口来源 IP 白名单 |
+| `sb update` | `8` | 更新核心与脚本 |
+| `sb uninstall` | `0` | 彻底卸载并清除全部数据 |
 
 ---
 

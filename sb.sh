@@ -1517,7 +1517,7 @@ cmd_uninstall() {
 
 cmd_help() {
     cat << 'EOF'
-用法: sb [子命令] [参数...]
+用法: sb [command] [args...]
 
 常用命令:
   sb                                       打开交互式管理菜单
@@ -1526,27 +1526,27 @@ cmd_help() {
   sb info [tag]                            查看详细配置参数
 
 添加节点:
-  sb add reality [端口] [SNI]              添加 VLESS + REALITY (Vision) 节点
-  sb add anytls [端口] [SNI]               添加 AnyTLS 节点 (sing-box 1.12+, 自签证书)
-  sb add hy2 [端口] [SNI]                  添加 Hysteria2 节点 (UDP, 自签证书)
-  sb add tuic [端口] [SNI]                 添加 TUIC v5 节点 (UDP/BBR, 自签证书)
-  sb add trojan [端口] [SNI]               添加 Trojan 节点 (TCP/TLS, 自签证书)
-  sb add ss [端口]                         添加 Shadowsocks-2022 节点 (TCP+UDP)
-  sb add vmess [端口] [路径]                添加 VMess + WebSocket 节点 (TCP/CDN 友好)
+  sb add reality [port] [sni]              添加 VLESS + REALITY (Vision) 节点
+  sb add anytls [port] [sni]               添加 AnyTLS 节点 (sing-box 1.12+, 自签证书)
+  sb add hy2 [port] [sni]                  添加 Hysteria2 节点 (UDP, 自签证书)
+  sb add tuic [port] [sni]                 添加 TUIC v5 节点 (UDP/BBR, 自签证书)
+  sb add trojan [port] [sni]               添加 Trojan 节点 (TCP/TLS, 自签证书)
+  sb add ss [port]                         添加 Shadowsocks-2022 节点 (TCP+UDP)
+  sb add vmess [port] [path]               添加 VMess + WebSocket 节点 (TCP/CDN 友好)
 
 中转转发:
-  sb relay [落地机链接] [本机端口] [名称]   粘贴落地链接一键建中转并自动生成单节点链接
-  sb relay <本机端口> <目标IP> <目标端口> [tcp|udp|both]
+  sb relay <url> [port] [name]             粘贴落地链接一键建中转并自动生成单节点链接
+  sb relay <port> <target_ip> <target_port> [tcp|udp|both]
                                            手动指定参数添加四层端口中转
   sb link                                  事后补绑或改写中转单节点链接
 
 安全与运维:
-  sb del [tag]                             删除节点或中转
+  sb del [tag]                             删除节点或中转并清理端口规则
   sb bbr                                   一键开启 TCP BBR
-  sb whitelist [端口] [允许IP...]           落地机端口白名单 (UFW)
+  sb whitelist [port] [ip...]              落地机端口白名单 (UFW)
   sb start | stop | restart | status       服务启停与状态
   sb log | check                           查看实时日志 / 校验配置
-  sb update | uninstall                    更新 / 卸载
+  sb update | uninstall                    更新 / 彻底卸载
 EOF
 }
 
