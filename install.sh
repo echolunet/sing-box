@@ -165,7 +165,7 @@ install_sing_box() {
 }
 
 clean_legacy_sb_aliases() {
-    # 清理旧脚本 (如 233boy/sing-box) 遗留的 alias sb=... 或 /usr/bin/sb 软链
+    # 自动清理可能冲突的旧 alias sb= 或 /usr/bin/sb
     if [[ -L "/usr/bin/sb" || -f "/usr/bin/sb" ]]; then
         rm -f /usr/bin/sb
     fi
@@ -175,12 +175,13 @@ clean_legacy_sb_aliases() {
         if [[ -f "$rc" ]] && grep -qE '^[[:space:]]*alias[[:space:]]+sb=' "$rc" 2>/dev/null; then
             sed -i -E '/^[[:space:]]*alias[[:space:]]+sb=/d' "$rc"
             cleaned=1
-            warn "已清理 ${rc} 中旧的 alias sb= 定义"
         fi
     done
 
+    unalias sb 2>/dev/null || true
+    hash -r 2>/dev/null || true
     if [[ "$cleaned" -eq 1 ]]; then
-        warn "检测到旧脚本残留别名，安装完成后请在当前终端执行一次: unalias sb 2>/dev/null; hash -r"
+        warn "已自动清理旧的 alias sb=，若当前终端仍触发旧命令，重新登录或执行一次: unalias sb 2>/dev/null; hash -r"
     fi
 }
 

@@ -19,7 +19,7 @@
 - **原生四层中转（`sb relay` + `sb link`）**：
   - 基于 `sing-box` 原生 `direct` 入站四层原样透传（单层加密、零二次握手损耗）。
   - 一键把落地机链接转换为中转单节点链接并保存，客户端直接导入，**无需配置链式代理**。
-- **内置加速与安全**：`sb bbr` 一键开启 BBR、`sb whitelist` 落地机来源 IP 白名单（自动保留 SSH 防断连），并自动清理旧脚本残留的 `alias sb=` 冲突。
+- **内置加速与安全**：`sb bbr` 一键开启 BBR、`sb whitelist` 落地机来源 IP 白名单（自动保留 SSH 防断连）。
 
 ---
 
@@ -51,8 +51,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
 ```
 
 > 首次安装会自动在随机高位端口创建一个 **VLESS + REALITY** 节点并输出分享链接。随时输入 `sb` 打开交互菜单。
->
-> **从旧版 `233boy/sing-box` 迁移提示**：安装脚本会自动清理旧版残留的 `alias sb=`，若当前终端仍触发旧别名，执行一次 `unalias sb 2>/dev/null; hash -r` 即可。
 
 ---
 
@@ -146,8 +144,6 @@ sb whitelist 30001 <HK公网IP>
 
 ## 常见问题
 
-- **执行 `sb url` 或 `sb bbr` 提示 `unknown command for "sing-box"`？**
-  说明当前终端残留旧版脚本的 shell 别名（如 `alias sb=sing-box`）。运行 `unalias sb 2>/dev/null; hash -r` 即可。
 - **添加中转后连不上？**
   依次排查：① 中转机安全组/面板是否放行中转端口；② 落地机安全组/防火墙是否放行中转机 IP；③ 中转机执行 `sb check` 和 `sb status` 确认服务正常。
 

@@ -1625,11 +1625,11 @@ main() {
                 trojan)             cmd_add_trojan "$@" ;;
                 ss|ss2022)          cmd_add_ss "$@" ;;
                 vmess|vmess-ws)     cmd_add_vmess "$@" ;;
-                relay|door|forward) cmd_add_relay "$@" ;;
+                relay|forward)      cmd_add_relay "$@" ;;
                 *) err "不支持的类型: ${sub} (可选: reality / anytls / hy2 / tuic / trojan / ss / vmess / relay)" ;;
             esac
             ;;
-        relay|door)   cmd_add_relay "$@" ;;
+        relay)        cmd_add_relay "$@" ;;
         link)         cmd_link ;;
         del|rm)       cmd_del "$@" ;;
         bbr)          cmd_bbr ;;
