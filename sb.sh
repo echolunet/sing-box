@@ -1368,13 +1368,13 @@ EOF
 menu_add_node() {
     echo ""
     echo -e "${BOLD}选择要添加的代理协议:${PLAIN}"
-    echo "  1) VLESS + REALITY (xtls-rprx-vision，推荐，纯 TCP 免域名)"
-    echo "  2) AnyTLS (sing-box 1.12+，抗 TLS 特征，TCP 自动自签证书)"
-    echo "  3) Hysteria2 (UDP/QUIC 高抗丢包，自动自签证书)"
-    echo "  4) TUIC v5 (UDP/QUIC BBR 拥塞控制，自动自签证书)"
-    echo "  5) Trojan (经典 TCP+TLS，全端兼容，自动自签证书)"
-    echo "  6) Shadowsocks 2022 (超轻量 TCP+UDP)"
-    echo "  7) VMess + WebSocket (TCP，传统兼容 / CDN 友好)"
+    echo -e "  1) VLESS + REALITY      ${DIM}TCP · 推荐${PLAIN}"
+    echo -e "  2) AnyTLS               ${DIM}TCP${PLAIN}"
+    echo -e "  3) Hysteria2            ${DIM}UDP${PLAIN}"
+    echo -e "  4) TUIC v5              ${DIM}UDP${PLAIN}"
+    echo -e "  5) Trojan               ${DIM}TCP${PLAIN}"
+    echo -e "  6) Shadowsocks 2022     ${DIM}TCP+UDP${PLAIN}"
+    echo -e "  7) VMess + WS           ${DIM}TCP${PLAIN}"
     echo "  0) 返回"
     read -rp "请选择 [1-7]: " ch
     case "$ch" in
@@ -1412,8 +1412,8 @@ menu_service() {
 
 menu_security() {
     echo ""
-    echo "  1) 一键开启 TCP BBR 加速"
-    echo "  2) 配置落地机端口白名单 (UFW 仅允许中转机 IP)"
+    echo "  1) 开启 TCP BBR 加速"
+    echo "  2) 配置端口 IP 白名单"
     echo "  0) 返回"
     read -rp "请选择 [1-2]: " ch
     case "$ch" in
@@ -1441,19 +1441,19 @@ show_menu() {
 
         echo ""
         echo -e "${CYAN}======================================================${PLAIN}"
-        echo -e "  ${BOLD}sing-box 极简管理面板${PLAIN}  ${DIM}(echolunet/sing-box)${PLAIN}"
+        echo -e "  ${BOLD}sing-box 管理面板${PLAIN}"
         echo -e "  状态: ${st_str} | 核心: ${CYAN}v${ver_str}${PLAIN} | BBR: ${bbr_str}"
         echo -e "${CYAN}======================================================${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 查看节点与中转列表          ${DIM}(sb list)${PLAIN}"
-        echo -e "  ${GREEN}2.${PLAIN} 查看分享链接                ${DIM}(sb url)${PLAIN}"
-        echo -e "  ${GREEN}3.${PLAIN} 添加代理节点 (多协议可选)   ${DIM}(sb add)${PLAIN}"
-        echo -e "  ${GREEN}4.${PLAIN} 添加中转转发 (拉取落地机)   ${DIM}(sb relay)${PLAIN}"
-        echo -e "  ${GREEN}5.${PLAIN} 生成中转单节点链接          ${DIM}(sb link)${PLAIN}"
-        echo -e "  ${GREEN}6.${PLAIN} 删除节点或中转              ${DIM}(sb del)${PLAIN}"
-        echo -e "  ${GREEN}7.${PLAIN} 服务管理 (重启/状态/日志)   ${DIM}(sb status)${PLAIN}"
-        echo -e "  ${GREEN}8.${PLAIN} 加速与安全 (BBR / 白名单)   ${DIM}(sb bbr)${PLAIN}"
-        echo -e "  ${GREEN}9.${PLAIN} 更新核心 / 脚本             ${DIM}(sb update)${PLAIN}"
-        echo -e "  ${RED}0.${PLAIN} 卸载 sing-box               ${DIM}(sb uninstall)${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 查看节点与中转列表"
+        echo -e "  ${GREEN}2.${PLAIN} 查看分享链接"
+        echo -e "  ${GREEN}3.${PLAIN} 添加代理节点"
+        echo -e "  ${GREEN}4.${PLAIN} 添加中转转发"
+        echo -e "  ${GREEN}5.${PLAIN} 生成中转单节点链接"
+        echo -e "  ${GREEN}6.${PLAIN} 删除节点或中转"
+        echo -e "  ${GREEN}7.${PLAIN} 服务管理"
+        echo -e "  ${GREEN}8.${PLAIN} BBR 与白名单"
+        echo -e "  ${GREEN}9.${PLAIN} 更新核心 / 脚本"
+        echo -e "  ${RED}0.${PLAIN} 卸载 sing-box"
         echo -e "  ${DIM}q. 退出菜单${PLAIN}"
         echo -e "${CYAN}======================================================${PLAIN}"
         read -rp "请输入选项: " opt
