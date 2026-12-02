@@ -204,32 +204,65 @@ write_kv() {
     printf '%s=%q\n' "$1" "$2"
 }
 
+trim_str() {
+    local s="$1"
+    s="${s//$'\r'/}"
+    s="${s//$'\n'/}"
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
 rewrite_uri_for_relay() {
-    local orig_url="$1"
-    local relay_host="$2"
-    local relay_port="$3"
-    local node_name="$4"
-    local host_fmt base
+    local orig_url relay_host relay_port node_name
+    orig_url=$(trim_str "$1")
+    relay_host=$(trim_str "$2")
+    relay_port=$(trim_str "$3")
+    node_name=$(trim_str "$4")
+
+    [[ "$orig_url" == *://* ]] || return 1
+    [[ -n "$relay_host" && -n "$relay_port" ]] || return 1
 
     if [[ "$orig_url" == vmess://* ]]; then
         local payload decoded updated encoded
         payload="${orig_url#vmess://}"
         decoded=$(printf '%s' "$payload" | base64 -d 2>/dev/null || true)
         if [[ -n "$decoded" && "$decoded" == \{* ]]; then
-            updated=$(printf '%s' "$decoded" \
+            updated=$(printf '%s\n' "$decoded" \
                 | sed -E "s|\"add\"[[:space:]]*:[[:space:]]*\"[^\"]*\"|\"add\":\"${relay_host}\"|g" \
                 | sed -E "s|\"port\"[[:space:]]*:[[:space:]]*\"?[0-9]+\"?|\"port\":\"${relay_port}\"|g" \
                 | sed -E "s|\"ps\"[[:space:]]*:[[:space:]]*\"[^\"]*\"|\"ps\":\"${node_name}\"|g")
+            [[ -n "$updated" && "$updated" == \{* ]] || return 1
             encoded=$(printf '%s' "$updated" | base64 | tr -d '\r\n')
+            [[ -n "$encoded" ]] || return 1
             printf 'vmess://%s\n' "$encoded"
             return 0
         fi
+        return 1
     fi
 
+    local host_fmt base prefix after_at host_part rest
     host_fmt=$(format_host_for_uri "$relay_host")
     base="${orig_url%%#*}"
-    base=$(printf '%s' "$base" | sed -E "s|@(\[[^]]+\]|[^/?#:]+)(:[0-9]+)?|@${host_fmt}:${relay_port}|")
-    printf '%s#%s\n' "$base" "$node_name"
+    [[ "$base" == *://* && "$base" == *@* ]] || return 1
+
+    prefix="${base%%@*}"
+    after_at="${base#*@}"
+    [[ -n "$prefix" && -n "$after_at" ]] || return 1
+
+    if [[ "$after_at" == \[* ]]; then
+        [[ "$after_at" == *\]* ]] || return 1
+        rest="${after_at#*\]}"
+        if [[ "$rest" == :* ]]; then
+            rest="${rest#:}"
+            rest="${rest#"${rest%%[!0-9]*}"}"
+        fi
+    else
+        host_part="${after_at%%[/?]*}"
+        rest="${after_at#"$host_part"}"
+    fi
+
+    printf '%s@%s:%s%s#%s\n' "$prefix" "$host_fmt" "$relay_port" "$rest" "$node_name"
 }
 
 build_node_url() {
@@ -988,20 +1021,23 @@ EOF
             node_name=${node_name:-Relay-${local_port}}
 
             if [[ -n "$my_host" ]]; then
-                relay_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$local_port" "$node_name")
-                {
-                    write_kv TYPE "relay"
-                    write_kv TAG "$tag"
-                    write_kv PORT "$local_port"
-                    write_kv TARGET_HOST "$target_host"
-                    write_kv TARGET_PORT "$target_port"
-                    write_kv NETWORK "$net_mode"
-                    write_kv RELAY_URL "$relay_url"
-                } > "$meta_file"
-                chmod 600 "$meta_file"
-                echo ""
-                echo -e "${GREEN}中转单节点链接 (已保存，随时用 sb url 查看):${PLAIN}"
-                echo "$relay_url"
+                if relay_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$local_port" "$node_name") && [[ "$relay_url" == *://* ]]; then
+                    {
+                        write_kv TYPE "relay"
+                        write_kv TAG "$tag"
+                        write_kv PORT "$local_port"
+                        write_kv TARGET_HOST "$target_host"
+                        write_kv TARGET_PORT "$target_port"
+                        write_kv NETWORK "$net_mode"
+                        write_kv RELAY_URL "$relay_url"
+                    } > "$meta_file"
+                    chmod 600 "$meta_file"
+                    echo ""
+                    echo -e "${GREEN}中转单节点链接 (已保存，随时用 sb url 查看):${PLAIN}"
+                    echo "$relay_url"
+                else
+                    warn "未能解析该链接，请确认粘贴了完整链接 (如 vless:// / anytls:// 等)，稍后可在菜单选 5 重新生成"
+                fi
             fi
         fi
     else
@@ -1028,8 +1064,11 @@ cmd_link() {
     read -rp "新节点名称 [默认: Relay-${relay_port}]: " node_name
     node_name=${node_name:-Relay-${relay_port}}
 
-    local new_url
-    new_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$relay_port" "$node_name")
+    local new_url=""
+    if ! new_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$relay_port" "$node_name") || [[ "$new_url" != *://* ]]; then
+        err "链接格式无法解析，请确认粘贴了以 vless:// / anytls:// / hysteria2:// / tuic:// / trojan:// / ss:// / vmess:// 开头的完整分享链接"
+        return 1
+    fi
 
     local meta_file="${META_DIR}/relay-${relay_port}.env"
     if [[ -f "$meta_file" ]]; then
@@ -1131,7 +1170,7 @@ cmd_url() {
         elif [[ "$TYPE" == "relay" ]]; then
             found=1
             echo -e "${YELLOW}[${TAG}]${PLAIN} (中转: :${PORT} -> ${TARGET_HOST}:${TARGET_PORT})"
-            echo -e "  ${DIM}尚未绑定落地链接，可运行 'sb link' 生成并保存单节点链接${PLAIN}"
+            echo -e "  ${DIM}尚未绑定落地链接，可在菜单选 5 或终端运行 'sb link' 生成并保存${PLAIN}"
             echo ""
         fi
     done
@@ -1459,17 +1498,17 @@ show_menu() {
         read -rp "请输入选项: " opt
 
         case "$opt" in
-            1) cmd_list || true ;;
-            2) cmd_url || true ;;
-            3) menu_add_node || true ;;
-            4) cmd_add_relay || true ;;
-            5) cmd_link || true ;;
-            6) cmd_del || true ;;
-            7) menu_service || true ;;
-            8) menu_security || true ;;
-            9) cmd_update || true ;;
-            0) cmd_uninstall || true; [[ -x "$SB_CTL" ]] || exit 0 ;;
-            q|Q) exit 0 ;;
+            1|"sb list"|list)       cmd_list || true ;;
+            2|"sb url"|url)         cmd_url || true ;;
+            3|"sb add"|add)         menu_add_node || true ;;
+            4|"sb relay"|relay)     cmd_add_relay || true ;;
+            5|"sb link"|link)       cmd_link || true ;;
+            6|"sb del"|del)         cmd_del || true ;;
+            7|"sb status"|status)   menu_service || true ;;
+            8|"sb bbr"|bbr)         menu_security || true ;;
+            9|"sb update"|update)   cmd_update || true ;;
+            0|"sb uninstall")       cmd_uninstall || true; [[ -x "$SB_CTL" ]] || exit 0 ;;
+            q|Q|exit)               exit 0 ;;
             *) warn "无效选项: ${opt}" ;;
         esac
     done
