@@ -392,17 +392,29 @@ get_item_fw_proto() {
     esac
 }
 
+get_item_proto_label() {
+    case "$TYPE" in
+        reality|anytls|trojan|vmess) echo "TCP" ;;
+        hy2|tuic)                    echo "UDP" ;;
+        ss)                          echo "TCP+UDP" ;;
+        relay)
+            case "${NETWORK:-tcp}" in
+                udp)  echo "UDP" ;;
+                both) echo "TCP+UDP" ;;
+                *)    echo "TCP" ;;
+            esac
+            ;;
+        *) echo "TCP" ;;
+    esac
+}
+
 get_item_summary() {
     case "$TYPE" in
-        reality) echo "SNI=${SNI} (TCP)" ;;
-        anytls)  echo "SNI=${SNI} (TCP)" ;;
-        hy2)     echo "SNI=${SNI} (UDP)" ;;
-        tuic)    echo "SNI=${SNI} (UDP/BBR)" ;;
-        trojan)  echo "SNI=${SNI} (TCP)" ;;
-        ss)      echo "${METHOD} (TCP+UDP)" ;;
-        vmess)   echo "WS=${WS_PATH:-/ws} (TCP)" ;;
-        relay)   echo "-> ${TARGET_HOST}:${TARGET_PORT} (${NETWORK:-tcp})" ;;
-        *)       echo "" ;;
+        reality|anytls|hy2|tuic|trojan) echo "${SNI}" ;;
+        ss)                             echo "${METHOD}" ;;
+        vmess)                          echo "${WS_PATH:-/ws}" ;;
+        relay)                          echo "-> ${TARGET_HOST}:${TARGET_PORT}" ;;
+        *)                              echo "" ;;
     esac
 }
 
@@ -2256,14 +2268,14 @@ pause_prompt() {
     local ans=""
     case "$mode" in
         main)
-            read -rp "按回车返回主菜单，q 退出: " ans
+            read -rp "回车 主菜单 | q 退出: " ans
             case "$ans" in
                 q|Q|exit) exit 0 ;;
                 *)        return 0 ;;
             esac
             ;;
         l2)
-            read -rp "按回车继续，0 返回上一层，m 返回主菜单，q 退出: " ans
+            read -rp "回车 继续 | 0 上一层 | m 主菜单 | q 退出: " ans
             case "$ans" in
                 q|Q|exit) exit 0 ;;
                 0|b|B)    return 1 ;;
@@ -2272,11 +2284,11 @@ pause_prompt() {
             esac
             ;;
         *)
-            read -rp "按回车继续，0/m 返回主菜单，q 退出: " ans
+            read -rp "回车 继续 | 0/m 主菜单 | q 退出: " ans
             case "$ans" in
-                q|Q|exit) exit 0 ;;
+                q|Q|exit)  exit 0 ;;
                 0|b|B|m|M) return 2 ;;
-                *)        return 0 ;;
+                *)         return 0 ;;
             esac
             ;;
     esac
@@ -2289,29 +2301,24 @@ menu_manage_single_item() {
         [[ -f "$meta_file" ]] || return 0
         load_meta "$meta_file"
 
-        local summary
+        local proto summary edit_label
+        proto=$(get_item_proto_label)
         summary=$(get_item_summary)
+        if [[ "$TYPE" == "relay" ]]; then
+            edit_label="修改中转"
+        else
+            edit_label="修改参数"
+        fi
+
         echo ""
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        if [[ "$TYPE" == "relay" ]]; then
-            echo -e "  ${BOLD}中转: ${TAG}${PLAIN}  ${DIM}(:${PORT} ${summary})${PLAIN}"
-        else
-            echo -e "  ${BOLD}节点: ${TAG}${PLAIN}  ${DIM}(${TYPE} · :${PORT} · ${summary})${PLAIN}"
-        fi
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 查看分享链接"
-        echo -e "  ${GREEN}2.${PLAIN} 查看完整参数"
-        echo -e "  ${GREEN}3.${PLAIN} 修改监听端口"
-        if [[ "$TYPE" == "relay" ]]; then
-            echo -e "  ${GREEN}4.${PLAIN} 修改中转配置"
-        else
-            echo -e "  ${GREEN}4.${PLAIN} 修改协议参数"
-        fi
-        echo -e "  ${RED}5.${PLAIN} 删除此项"
+        echo -e "${CYAN}──${PLAIN} ${BOLD}${TAG}${PLAIN} ${DIM}${proto} · ${summary}${PLAIN}"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${DIM}0. 返回上一层   m. 返回主菜单   q. 退出${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        read -rp "请输入选项: " ch
+        echo -e "  ${GREEN}1.${PLAIN} 分享链接      ${GREEN}4.${PLAIN} ${edit_label}"
+        echo -e "  ${GREEN}2.${PLAIN} 完整参数      ${RED}5.${PLAIN} 删除"
+        echo -e "  ${GREEN}3.${PLAIN} 修改端口"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0 上一层  m 主菜单  q 退出${PLAIN}"
+        read -rp "请选择: " ch
 
         case "$ch" in
             1)
@@ -2379,17 +2386,15 @@ menu_manage_items() {
     while true; do
         local items=() f idx=1
         echo ""
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${BOLD}节点与中转管理${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "${CYAN}──${PLAIN} ${BOLD}节点与中转${PLAIN} ${CYAN}────────────────────────────────${PLAIN}"
 
         for f in "${META_DIR}"/*.env; do
             [[ -e "$f" ]] || continue
             load_meta "$f"
             [[ "$TYPE" == "relay" ]] && continue
             items+=("$TAG")
-            printf "  ${GREEN}%2d.${PLAIN} %-16s %-8s :%-6s ${DIM}%s${PLAIN}\n" \
-                "$idx" "$TAG" "$TYPE" "$PORT" "$(get_item_summary)"
+            printf "  ${GREEN}%2d.${PLAIN} %-16s ${DIM}%-7s %s${PLAIN}\n" \
+                "$idx" "$TAG" "$(get_item_proto_label)" "$(get_item_summary)"
             ((++idx))
         done
 
@@ -2398,18 +2403,17 @@ menu_manage_items() {
             load_meta "$f"
             [[ "$TYPE" != "relay" ]] && continue
             items+=("$TAG")
-            printf "  ${YELLOW}%2d.${PLAIN} %-16s %-8s :%-6s ${DIM}%s${PLAIN}\n" \
-                "$idx" "$TAG" "relay" "$PORT" "$(get_item_summary)"
+            printf "  ${YELLOW}%2d.${PLAIN} %-16s ${DIM}%-7s %s${PLAIN}\n" \
+                "$idx" "$TAG" "$(get_item_proto_label)" "$(get_item_summary)"
             ((++idx))
         done
 
         if [[ ${#items[@]} -eq 0 ]]; then
-            echo -e "  ${DIM}(暂无节点或中转，可在主菜单选 2 或 3 添加)${PLAIN}"
+            echo -e "  ${DIM}(暂无配置，返回主菜单选 2 或 3 添加)${PLAIN}"
         fi
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${DIM}输入编号管理单项   a. 全部链接   0. 主菜单   q. 退出${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        read -rp "请输入选项: " ch
+        echo -e "  ${DIM}[编号] 管理  a 全部链接  0 主菜单  q 退出${PLAIN}"
+        read -rp "请选择: " ch
 
         case "$ch" in
             0|m|M|"") return 0 ;;
@@ -2436,19 +2440,13 @@ menu_manage_items() {
 
 menu_add_node() {
     echo ""
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${BOLD}添加代理节点${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${GREEN}1.${PLAIN} VLESS + REALITY      ${DIM}TCP · 推荐${PLAIN}"
-    echo -e "  ${GREEN}2.${PLAIN} AnyTLS               ${DIM}TCP${PLAIN}"
-    echo -e "  ${GREEN}3.${PLAIN} Hysteria2            ${DIM}UDP${PLAIN}"
-    echo -e "  ${GREEN}4.${PLAIN} TUIC v5              ${DIM}UDP${PLAIN}"
-    echo -e "  ${GREEN}5.${PLAIN} Trojan               ${DIM}TCP${PLAIN}"
-    echo -e "  ${GREEN}6.${PLAIN} Shadowsocks 2022     ${DIM}TCP+UDP${PLAIN}"
-    echo -e "  ${GREEN}7.${PLAIN} VMess + WS           ${DIM}TCP${PLAIN}"
+    echo -e "${CYAN}──${PLAIN} ${BOLD}添加节点${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
+    echo -e "  ${GREEN}1.${PLAIN} VLESS+REALITY  ${DIM}TCP${PLAIN}     ${GREEN}5.${PLAIN} Trojan     ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}2.${PLAIN} AnyTLS         ${DIM}TCP${PLAIN}     ${GREEN}6.${PLAIN} SS-2022    ${DIM}TCP+UDP${PLAIN}"
+    echo -e "  ${GREEN}3.${PLAIN} Hysteria2      ${DIM}UDP${PLAIN}     ${GREEN}7.${PLAIN} VMess+WS   ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}4.${PLAIN} TUIC v5        ${DIM}UDP${PLAIN}"
     echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-    echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
-    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
     read -rp "请选择 [1-7]: " ch
     case "$ch" in
         1) cmd_add_reality || true; pause_prompt main ;;
@@ -2458,7 +2456,7 @@ menu_add_node() {
         5) cmd_add_trojan  || true; pause_prompt main ;;
         6) cmd_add_ss      || true; pause_prompt main ;;
         7) cmd_add_vmess   || true; pause_prompt main ;;
-        0|"") return 0 ;;
+        0|m|M|"") return 0 ;;
         q|Q|exit) exit 0 ;;
         *) warn "无效选项" ;;
     esac
@@ -2467,17 +2465,12 @@ menu_add_node() {
 menu_service() {
     while true; do
         echo ""
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${BOLD}服务管理${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 启动 / 重启 sing-box"
-        echo -e "  ${GREEN}2.${PLAIN} 停止 sing-box"
-        echo -e "  ${GREEN}3.${PLAIN} 查看运行状态"
-        echo -e "  ${GREEN}4.${PLAIN} 查看最近 30 条日志"
-        echo -e "  ${GREEN}5.${PLAIN} 校验全部配置文件"
+        echo -e "${CYAN}──${PLAIN} ${BOLD}服务管理${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 重启服务      ${GREEN}4.${PLAIN} 查看日志"
+        echo -e "  ${GREEN}2.${PLAIN} 停止服务      ${GREEN}5.${PLAIN} 校验配置"
+        echo -e "  ${GREEN}3.${PLAIN} 运行状态"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
         read -rp "请选择 [1-5]: " ch
         case "$ch" in
             1) check_core && validate_and_reload && ok "已重启 sing-box" || true ;;
@@ -2485,7 +2478,7 @@ menu_service() {
             3) systemctl status sing-box --no-pager || true ;;
             4) journalctl -u sing-box -n 30 --no-pager || true ;;
             5) "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR" && ok "配置校验通过" || true ;;
-            0|"") return 0 ;;
+            0|m|M|"") return 0 ;;
             q|Q|exit) exit 0 ;;
             *) warn "无效选项"; continue ;;
         esac
@@ -2498,19 +2491,15 @@ menu_service() {
 menu_security() {
     while true; do
         echo ""
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${BOLD}BBR 与白名单${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 开启 TCP BBR 加速"
-        echo -e "  ${GREEN}2.${PLAIN} 配置端口 IP 白名单"
+        echo -e "${CYAN}──${PLAIN} ${BOLD}BBR / 白名单${PLAIN} ${CYAN}──────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 开启 BBR      ${GREEN}2.${PLAIN} 端口 IP 白名单"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${DIM}0. 主菜单   q. 退出${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
         read -rp "请选择 [1-2]: " ch
         case "$ch" in
             1) cmd_bbr || true ;;
             2) cmd_whitelist || true ;;
-            0|"") return 0 ;;
+            0|m|M|"") return 0 ;;
             q|Q|exit) exit 0 ;;
             *) warn "无效选项"; continue ;;
         esac
@@ -2547,31 +2536,24 @@ show_menu() {
         fi
         ver_str=$("$SB_BIN" version 2>/dev/null | awk 'NR==1{print $3}' || echo "未安装")
         if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)" == "bbr" ]]; then
-            bbr_str="${GREEN}已开启${PLAIN}"
+            bbr_str="${GREEN}开${PLAIN}"
         else
-            bbr_str="${YELLOW}未开启${PLAIN}"
+            bbr_str="${YELLOW}关${PLAIN}"
         fi
         MENU_NODE_COUNT=0
         MENU_RELAY_COUNT=0
         count_entries
 
         echo ""
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${BOLD}sing-box 管理面板${PLAIN}"
-        echo -e "  状态: ${st_str}   核心: ${CYAN}v${ver_str}${PLAIN}   BBR: ${bbr_str}"
-        echo -e "  节点: ${BOLD}${MENU_NODE_COUNT}${PLAIN} 个       中转: ${BOLD}${MENU_RELAY_COUNT}${PLAIN} 条"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 节点与中转管理"
-        echo -e "  ${GREEN}2.${PLAIN} 添加代理节点"
-        echo -e "  ${GREEN}3.${PLAIN} 添加中转转发"
+        echo -e "${CYAN}──${PLAIN} ${BOLD}sing-box${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
+        echo -e "  ${st_str}  ${CYAN}v${ver_str}${PLAIN}  BBR:${bbr_str}  节点:${BOLD}${MENU_NODE_COUNT}${PLAIN}  中转:${BOLD}${MENU_RELAY_COUNT}${PLAIN}"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}4.${PLAIN} 服务管理"
-        echo -e "  ${GREEN}5.${PLAIN} BBR 与白名单"
-        echo -e "  ${GREEN}6.${PLAIN} 更新核心 / 脚本"
-        echo -e "  ${RED}0.${PLAIN} 彻底卸载"
-        echo -e "  ${DIM}q. 退出${PLAIN}"
-        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
-        read -rp "请输入选项: " opt
+        echo -e "  ${GREEN}1.${PLAIN} 节点与中转     ${GREEN}4.${PLAIN} 服务管理"
+        echo -e "  ${GREEN}2.${PLAIN} 添加节点       ${GREEN}5.${PLAIN} BBR / 白名单"
+        echo -e "  ${GREEN}3.${PLAIN} 添加中转       ${GREEN}6.${PLAIN} 更新核心/脚本"
+        echo -e "  ${RED}0.${PLAIN} 彻底卸载       ${DIM}q. 退出${PLAIN}"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        read -rp "请选择: " opt
 
         case "$opt" in
             1|"sb list"|list|"sb edit"|edit) menu_manage_items || true ;;
