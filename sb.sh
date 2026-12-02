@@ -1215,18 +1215,6 @@ cmd_list() {
         printf "  %-18s %-10s %-10s %s:%s\n" "$TAG" "${NETWORK:-tcp}" "$PORT" "$TARGET_HOST" "$TARGET_PORT"
     done
     [[ $has_relay -eq 0 ]] && echo -e "  ${DIM}(暂无中转规则，可运行 sb relay 添加)${PLAIN}"
-
-    local has_ext=0 base
-    for f in "${CONF_DIR}"/*.json; do
-        [[ -e "$f" ]] || continue
-        base=$(basename "$f" .json)
-        [[ -f "${META_DIR}/${base}.env" ]] && continue
-        if [[ $has_ext -eq 0 ]]; then
-            echo -e "\n${BOLD}▶ 其他配置 (非本脚本创建，位于 ${CONF_DIR}):${PLAIN}"
-            has_ext=1
-        fi
-        echo "  - $(basename "$f")"
-    done
     echo ""
 }
 
@@ -1338,7 +1326,20 @@ cmd_del() {
         return 1
     fi
 
+    local del_port=""
+    if [[ -f "$meta_file" ]]; then
+        load_meta "$meta_file"
+        del_port="${PORT:-}"
+    fi
+
     rm -f "$conf_file" "$meta_file"
+    if is_valid_port "$del_port"; then
+        close_firewall_port "$del_port"
+        if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+    fi
+
     if validate_and_reload; then
         ok "已删除 ${target} 并重载 sing-box"
     else
@@ -1438,17 +1439,80 @@ cmd_update() {
     esac
 }
 
-cmd_uninstall() {
-    warn "此操作将彻底停止并删除 sing-box 核心、所有配置、证书及 sb 命令！"
-    read -rp "确认卸载请输入 yes: " confirm
-    [[ "$confirm" == "yes" ]] || { info "已取消卸载"; return 0; }
+close_firewall_port() {
+    local port="$1"
+    [[ -n "$port" ]] || return 0
 
+    local ssh_port
+    ssh_port=$(grep -iE '^[[:space:]]*Port[[:space:]]+[0-9]+' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -n1 || true)
+    ssh_port=${ssh_port:-22}
+    [[ "$port" != "$ssh_port" ]] || return 0
+
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw delete allow "${port}/tcp" >/dev/null 2>&1 || true
+        ufw delete allow "${port}/udp" >/dev/null 2>&1 || true
+        ufw delete allow "${port}" >/dev/null 2>&1 || true
+        # 同时清理该端口可能配置的来源 IP 白名单规则
+        local rule_nums num
+        rule_nums=$(ufw status numbered 2>/dev/null | awk -v p="$port" '$0 ~ (" " p "(/| |$)") {gsub(/[\[\]]/, "", $1); print $1}' | sort -rn || true)
+        for num in $rule_nums; do
+            ufw --force delete "$num" >/dev/null 2>&1 || true
+        done
+    elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        firewall-cmd --permanent --remove-port="${port}/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --remove-port="${port}/udp" >/dev/null 2>&1 || true
+    fi
+}
+
+cmd_uninstall() {
+    echo ""
+    warn "即将彻底卸载 sing-box，并删除以下全部相关数据："
+    echo "  - sing-box 核心程序与 sb 管理命令 (${SB_BIN}, ${SB_CTL})"
+    echo "  - 全部节点/中转配置、元数据与自签证书 (${BASE_DIR})"
+    echo "  - systemd 服务文件与运行日志 (${SERVICE_FILE})"
+    echo "  - BBR 内核配置文件 (/etc/sysctl.d/99-sing-box-bbr.conf)"
+    echo "  - 本脚本创建的节点/中转防火墙放行规则 (不影响 SSH)"
+    echo ""
+    read -rp "确认彻底卸载请输入 y 或 yes [回车取消]: " confirm
+    case "$confirm" in
+        y|Y|yes|YES) ;;
+        *) info "已取消卸载"; return 0 ;;
+    esac
+
+    # 1. 清理本脚本开放过的节点/中转端口防火墙规则
+    local f cleaned_fw=0
+    if [[ -d "$META_DIR" ]]; then
+        for f in "${META_DIR}"/*.env; do
+            [[ -e "$f" ]] || continue
+            load_meta "$f"
+            if is_valid_port "${PORT:-}"; then
+                close_firewall_port "$PORT"
+                cleaned_fw=1
+            fi
+        done
+        if [[ "$cleaned_fw" -eq 1 ]] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 2. 停止并移除 systemd 服务
     systemctl stop sing-box 2>/dev/null || true
     systemctl disable sing-box 2>/dev/null || true
-    rm -f "$SERVICE_FILE"
+    rm -rf "$SERVICE_FILE" /etc/systemd/system/sing-box.service.d
     systemctl daemon-reload 2>/dev/null || true
-    rm -rf "$BASE_DIR" "$SB_BIN" "$SB_CTL"
-    ok "sing-box 已彻底卸载"
+    systemctl reset-failed 2>/dev/null || true
+
+    # 3. 删除 BBR 配置
+    if [[ -f /etc/sysctl.d/99-sing-box-bbr.conf ]]; then
+        rm -f /etc/sysctl.d/99-sing-box-bbr.conf
+        sysctl --system >/dev/null 2>&1 || true
+    fi
+
+    # 4. 删除核心、脚本、配置、元数据、证书及残留日志/临时文件
+    rm -rf "$BASE_DIR" "$SB_BIN" "$SB_CTL" /var/log/sing-box /tmp/sing-box*
+    hash -r 2>/dev/null || true
+
+    ok "sing-box 及全部相关数据已彻底清除"
 }
 
 cmd_help() {
@@ -1492,15 +1556,18 @@ EOF
 
 menu_add_node() {
     echo ""
-    echo -e "${BOLD}选择要添加的代理协议:${PLAIN}"
-    echo -e "  1) VLESS + REALITY      ${DIM}TCP · 推荐${PLAIN}"
-    echo -e "  2) AnyTLS               ${DIM}TCP${PLAIN}"
-    echo -e "  3) Hysteria2            ${DIM}UDP${PLAIN}"
-    echo -e "  4) TUIC v5              ${DIM}UDP${PLAIN}"
-    echo -e "  5) Trojan               ${DIM}TCP${PLAIN}"
-    echo -e "  6) Shadowsocks 2022     ${DIM}TCP+UDP${PLAIN}"
-    echo -e "  7) VMess + WS           ${DIM}TCP${PLAIN}"
-    echo "  0) 返回"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${BOLD}添加代理节点${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${GREEN}1.${PLAIN} VLESS + REALITY      ${DIM}TCP · 推荐${PLAIN}"
+    echo -e "  ${GREEN}2.${PLAIN} AnyTLS               ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}3.${PLAIN} Hysteria2            ${DIM}UDP${PLAIN}"
+    echo -e "  ${GREEN}4.${PLAIN} TUIC v5              ${DIM}UDP${PLAIN}"
+    echo -e "  ${GREEN}5.${PLAIN} Trojan               ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}6.${PLAIN} Shadowsocks 2022     ${DIM}TCP+UDP${PLAIN}"
+    echo -e "  ${GREEN}7.${PLAIN} VMess + WS           ${DIM}TCP${PLAIN}"
+    echo -e "  ${DIM}0. 返回${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
     read -rp "请选择 [1-7]: " ch
     case "$ch" in
         1) cmd_add_reality ;;
@@ -1517,15 +1584,19 @@ menu_add_node() {
 
 menu_service() {
     echo ""
-    echo "  1) 重启 sing-box"
-    echo "  2) 停止 sing-box"
-    echo "  3) 查看运行状态"
-    echo "  4) 查看最近 30 条日志"
-    echo "  5) 校验全部配置文件"
-    echo "  0) 返回"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${BOLD}服务管理${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${GREEN}1.${PLAIN} 启动 / 重启 sing-box"
+    echo -e "  ${GREEN}2.${PLAIN} 停止 sing-box"
+    echo -e "  ${GREEN}3.${PLAIN} 查看运行状态"
+    echo -e "  ${GREEN}4.${PLAIN} 查看最近 30 条日志"
+    echo -e "  ${GREEN}5.${PLAIN} 校验全部配置文件"
+    echo -e "  ${DIM}0. 返回${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
     read -rp "请选择 [1-5]: " ch
     case "$ch" in
-        1) systemctl restart sing-box && ok "已重启 sing-box" ;;
+        1) check_core && validate_and_reload && ok "已重启 sing-box" ;;
         2) systemctl stop sing-box && ok "已停止 sing-box" ;;
         3) systemctl status sing-box --no-pager || true ;;
         4) journalctl -u sing-box -n 30 --no-pager || true ;;
@@ -1537,9 +1608,13 @@ menu_service() {
 
 menu_security() {
     echo ""
-    echo "  1) 开启 TCP BBR 加速"
-    echo "  2) 配置端口 IP 白名单"
-    echo "  0) 返回"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${BOLD}BBR 与白名单${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+    echo -e "  ${GREEN}1.${PLAIN} 开启 TCP BBR 加速"
+    echo -e "  ${GREEN}2.${PLAIN} 配置端口 IP 白名单"
+    echo -e "  ${DIM}0. 返回${PLAIN}"
+    echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
     read -rp "请选择 [1-2]: " ch
     case "$ch" in
         1) cmd_bbr ;;
@@ -1549,13 +1624,30 @@ menu_security() {
     esac
 }
 
+count_entries() {
+    local f nodes=0 relays=0
+    if [[ -d "$META_DIR" ]]; then
+        for f in "${META_DIR}"/*.env; do
+            [[ -e "$f" ]] || continue
+            load_meta "$f"
+            if [[ "$TYPE" == "relay" ]]; then
+                ((++relays))
+            else
+                ((++nodes))
+            fi
+        done
+    fi
+    MENU_NODE_COUNT="$nodes"
+    MENU_RELAY_COUNT="$relays"
+}
+
 show_menu() {
     while true; do
         local st_str ver_str bbr_str
         if systemctl is-active --quiet sing-box 2>/dev/null; then
-            st_str="${GREEN}运行中${PLAIN}"
+            st_str="${GREEN}● 运行中${PLAIN}"
         else
-            st_str="${RED}未运行${PLAIN}"
+            st_str="${RED}● 未运行${PLAIN}"
         fi
         ver_str=$("$SB_BIN" version 2>/dev/null | awk 'NR==1{print $3}' || echo "未安装")
         if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)" == "bbr" ]]; then
@@ -1563,23 +1655,28 @@ show_menu() {
         else
             bbr_str="${YELLOW}未开启${PLAIN}"
         fi
+        MENU_NODE_COUNT=0
+        MENU_RELAY_COUNT=0
+        count_entries
 
         echo ""
-        echo -e "${CYAN}======================================================${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${BOLD}sing-box 管理面板${PLAIN}"
-        echo -e "  状态: ${st_str} | 核心: ${CYAN}v${ver_str}${PLAIN} | BBR: ${bbr_str}"
-        echo -e "${CYAN}======================================================${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 查看节点与中转列表"
+        echo -e "  状态: ${st_str}   核心: ${CYAN}v${ver_str}${PLAIN}   BBR: ${bbr_str}"
+        echo -e "  节点: ${BOLD}${MENU_NODE_COUNT}${PLAIN} 个       中转: ${BOLD}${MENU_RELAY_COUNT}${PLAIN} 条"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 查看节点与中转"
         echo -e "  ${GREEN}2.${PLAIN} 查看分享链接"
         echo -e "  ${GREEN}3.${PLAIN} 添加代理节点"
         echo -e "  ${GREEN}4.${PLAIN} 添加中转转发"
         echo -e "  ${GREEN}5.${PLAIN} 删除节点或中转"
+        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${GREEN}6.${PLAIN} 服务管理"
         echo -e "  ${GREEN}7.${PLAIN} BBR 与白名单"
         echo -e "  ${GREEN}8.${PLAIN} 更新核心 / 脚本"
-        echo -e "  ${RED}0.${PLAIN} 卸载 sing-box"
-        echo -e "  ${DIM}q. 退出菜单${PLAIN}"
-        echo -e "${CYAN}======================================================${PLAIN}"
+        echo -e "  ${RED}0.${PLAIN} 彻底卸载"
+        echo -e "  ${DIM}q. 退出${PLAIN}"
+        echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
         read -rp "请输入选项: " opt
 
         case "$opt" in

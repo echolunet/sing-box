@@ -1,151 +1,123 @@
 # echolunet/sing-box
 
-极简、现代、原生支持**多机中转转发**的 `sing-box` 一键安装与管理脚本（全面适配 `sing-box 1.11 / 1.12+`）。
+极简、现代、内置四层中转能力的 `sing-box` 一键安装与管理脚本（全面适配 `sing-box 1.11 / 1.12+`）。
 
----
+## 特性
 
-## 核心特性
-
-- **极简干净，零重依赖**：不依赖 `jq` / Caddy，不覆盖官方 `/usr/local/bin/sing-box` 核心程序，管理命令独立为 `sb`。
-- **原生多配置隔离**：基于 `sing-box -C /etc/sing-box/conf`，每个节点与每条中转规则独立存放；每次改动前自动执行 `sing-box check`，校验失败自动回滚。
-- **开箱即用的主流免域名协议**：
-  - `VLESS + REALITY (xtls-rprx-vision)`：安装自动创建，纯 TCP、免域名/证书，综合首选。
-  - `AnyTLS`（`sing-box 1.12+`）：新一代抗特征协议，纯 TCP，自动生成自签 ECDSA 证书。
-  - `Hysteria2`：基于 QUIC/UDP，高抗丢包，自动生成自签证书。
-  - `TUIC v5`：基于 QUIC/UDP + BBR 拥塞控制，自动生成自签证书。
-  - `Trojan`：经典 TCP + TLS，客户端全覆盖，自动生成自签证书。
-  - `Shadowsocks 2022`：`2022-blake3-aes-128-gcm`，超轻量 TCP+UDP。
-  - `VMess + WebSocket`：经典 TCP 协议，兼容老客户端与 CDN / 反代场景。
-- **原生四层中转（`sb relay` + `sb link`）**：
-  - 基于 `sing-box` 原生 `direct` 入站四层原样透传（单层加密、零二次握手损耗）。
-  - 一键把落地机链接转换为中转单节点链接并保存，客户端直接导入，**无需配置链式代理**。
-- **内置加速与安全**：`sb bbr` 一键开启 BBR、`sb whitelist` 落地机来源 IP 白名单（自动保留 SSH 防断连）。
+- **零重依赖**：不依赖 `jq` / Caddy，独立管理命令 `sb`，随时呼出交互面板。
+- **配置隔离与安全回滚**：基于 `sing-box -C /etc/sing-box/conf`，每个节点与中转规则独立文件；变更前自动 `sing-box check`，失败自动回滚。
+- **主流免域名协议全覆盖**：支持 VLESS+REALITY、AnyTLS、Hysteria2、TUIC v5、Trojan、Shadowsocks 2022、VMess+WS，TLS 协议自动签发 ECDSA 自签证书。
+- **一键四层中转**：粘贴落地机分享链接即可自动识别地址/端口/协议，同步生成客户端直连的单节点链接，无需配置链式代理。
+- **干净卸载**：`sb uninstall` 一键清除核心、配置、证书、systemd 服务、BBR 配置及本脚本开放的防火墙规则。
 
 ---
 
 ## 快速安装
 
-使用 `root` 权限在 Linux（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch）上执行：
+使用 `root` 权限在 Linux（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch）执行：
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
 ```
 
-或使用 `wget`：
+> 首次安装会自动在随机高位端口创建一个 **VLESS + REALITY** 节点并输出分享链接。随时输入 `sb` 打开管理面板。
+
+<details>
+<summary>更多安装选项（指定版本 / GitHub 加速 / 仅安装核心）</summary>
 
 ```bash
+# 使用 wget 安装
 bash <(wget -qO- https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
-```
 
-### 安装选项
-
-```bash
 # 指定 sing-box 版本
 bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) -v 1.12.0
 
 # 使用 GitHub 加速前缀
 bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) -p https://ghfast.top/
 
-# 仅安装核心与 sb 命令，不自动创建默认节点
+# 仅安装核心与 sb 命令，不创建默认节点
 bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) --no-default
 ```
 
-> 首次安装会自动在随机高位端口创建一个 **VLESS + REALITY** 节点并输出分享链接。随时输入 `sb` 打开交互菜单。
+</details>
 
 ---
 
-## 中转转发指南（以 HK 拉 US 为例）
+## 支持协议
 
-一台**中转机（如 HK）**既可以保留自己的独立节点，也可以通过不同端口四层透传到**落地机（如 US）**，客户端直接导入一个普通单节点即可，无需链式代理。
+| 协议 | 添加命令 | 传输层 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **VLESS + REALITY** | `sb add reality [端口] [SNI]` | TCP | 安装默认创建，Vision 流控，免域名/证书 |
+| **AnyTLS** | `sb add anytls [端口] [SNI]` | TCP | 需 `sing-box >= 1.12`，抗 TLS 特征，自动自签证书 |
+| **Hysteria2** | `sb add hy2 [端口] [SNI]` | UDP | QUIC 高抗丢包，自动自签证书 |
+| **TUIC v5** | `sb add tuic [端口] [SNI]` | UDP | QUIC + BBR 拥塞控制，自动自签证书 |
+| **Trojan** | `sb add trojan [端口] [SNI]` | TCP | 经典全端兼容，自动自签证书 |
+| **Shadowsocks 2022** | `sb add ss [端口]` | TCP+UDP | `2022-blake3-aes-128-gcm`，超轻量 |
+| **VMess + WS** | `sb add vmess [端口] [路径]` | TCP | 传统兼容，适合 CDN / 反代场景 |
+
+---
+
+## 中转转发（以 HK 拉 US 为例）
+
+中转机可同时保留自己的独立节点，并通过四层 `direct` 透传拉取落地机（单层加密、零二次握手损耗），客户端直接导入普通单节点即可：
 
 ```text
-【直连中转机】客户端 ──▶ HK:20001 (节点) ──▶ 互联网 (HK 出口)
-【中转拉落地】客户端 ──▶ HK:40001 (direct 透传) ──▶ US:30001 (节点) ──▶ 互联网 (US 出口)
+直连中转机:  客户端 ──▶ HK:20001 (节点) ──▶ 互联网 (HK 出口)
+中转拉落地:  客户端 ──▶ HK:40001 (direct) ──▶ US:30001 (节点) ──▶ 互联网 (US 出口)
 ```
 
-- **性能高**：中转机不解密、不二次加密，端到端直连握手。
-- **防盗刷**：转发目标固定为你的落地机，且 TCP 协议默认只转发 TCP，避免 UDP 扫包。
+1. **落地机（US）安装并复制链接**
+   ```bash
+   bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
+   sb bbr && sb url
+   ```
 
-### 快速部署
+2. **中转机（HK）安装并添加中转**
+   ```bash
+   bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
+   sb bbr && sb relay
+   ```
+   粘贴第 1 步的落地机分享链接，脚本会自动识别落地机 IP、端口与协议，回车选定监听端口和名称（如 `HK-US`）后，直接生成并保存中转单节点链接。
+   - 命令行一行完成：`sb relay 'vless://...' [本机端口] [节点名]`
+   - 手动指定参数：`sb relay 40001 <落地机IP> 30001 tcp`
 
-**1. 落地机（US）安装并记下端口和链接**
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
-sb bbr
-sb url
-```
-
-**2. 中转机（HK）安装并添加中转**
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
-sb bbr
-sb relay
-```
-
-按提示操作即可：
-- **直接粘贴落地机分享链接**：自动识别落地机 IP、端口和协议（TCP / UDP），**同时自动生成并保存中转单节点链接**（只需回车选端口和节点名如 `HK-US`；若直接回车也可改为手动填 IP/端口）。
-
-> 命令行快捷模式：`sb relay 'vless://...' [本机端口] [节点名]` 或 `sb relay 40001 <落地机IP> 30001 tcp`。
-
-**3. 查看并导入链接**
-
-在 HK 上运行 `sb url`，会同时列出 HK 自己的独立节点和 `HK-US` 中转单节点，直接复制导入客户端即可。
-
-**4. （可选）给落地机加 IP 白名单**
-
-在 US 上运行以下命令，让落地端口只允许 HK 访问（脚本会自动放行当前 SSH 端口）：
-
-```bash
-sb whitelist 30001 <HK公网IP>
-```
-
-> **小提示**：建议中转机和落地机都执行 `sb bbr`；端口尽量选高位随机端口；需要检查链路质量时可用 `mtr` / `iperf3 -R` 先测延迟和拉取带宽。
+3. **查看全部链接 / （可选）配置落地机白名单**
+   - 在 HK 运行 `sb url` 即可同时获取 HK 独立节点与 `HK-US` 中转节点。
+   - 在 US 运行 `sb whitelist 30001 <HK公网IP>` 让落地端口仅允许中转机访问（自动保留 SSH 端口）。
 
 ---
 
-## 常用命令速查
+## 常用命令
 
-| 分类 | 命令 | 说明 |
-| :--- | :--- | :--- |
-| **管理面板** | `sb` | 打开交互式管理菜单 |
-| **查看信息** | `sb list` | 查看所有代理节点、中转规则及外部配置 |
-| | `sb url [tag]` | 输出所有分享链接（含已保存的中转单节点链接） |
-| | `sb info [tag]` | 查看节点或中转的完整参数详情 |
-| **添加节点** | `sb add reality [端口] [SNI]` | 添加 VLESS + REALITY (Vision) 节点 |
-| | `sb add anytls [端口] [SNI]` | 添加 AnyTLS 节点（需 `sing-box >= 1.12`，自动自签证书） |
-| | `sb add hy2 [端口] [SNI]` | 添加 Hysteria2 节点（UDP，自动自签证书） |
-| | `sb add tuic [端口] [SNI]` | 添加 TUIC v5 节点（UDP/BBR，自动自签证书） |
-| | `sb add trojan [端口] [SNI]` | 添加 Trojan 节点（TCP/TLS，自动自签证书） |
-| | `sb add ss [端口]` | 添加 Shadowsocks 2022 节点（TCP+UDP） |
-| | `sb add vmess [端口] [路径]` | 添加 VMess + WebSocket 节点（TCP） |
-| **中转转发** | `sb relay [落地机链接] [本机端口] [名称]` | 粘贴落地链接一键添加中转并自动生成单节点链接（也支持手动 `sb relay <端口> <IP> <端口> [tcp\|udp\|both]`） |
-| | `sb link` | 事后补绑或改写中转单节点链接 |
-| **删除管理** | `sb del [tag]` | 删除指定节点或中转规则（不带参数进入列表选择） |
-| **安全加速** | `sb bbr` | 一键开启 TCP BBR + fq 拥塞控制 |
-| | `sb whitelist [端口] [IP...]` | 配置 UFW 端口来源 IP 白名单 |
-| **服务运维** | `sb start \| stop \| restart \| status` | 服务启停与运行状态 |
-| | `sb log \| check` | 查看实时日志 / 校验全部配置 |
-| | `sb update \| uninstall` | 更新核心与脚本 / 彻底卸载 |
+| 命令 | 说明 |
+| :--- | :--- |
+| `sb` | 打开交互式管理面板 |
+| `sb list` | 查看所有节点与中转规则 |
+| `sb url [tag]` | 查看分享链接（含中转单节点链接） |
+| `sb info [tag]` | 查看节点或中转完整参数 |
+| `sb add [协议]` | 添加代理节点 |
+| `sb relay [链接\|参数]` | 添加四层中转并自动生成单节点链接 |
+| `sb link` | 事后补绑或改写中转单节点链接 |
+| `sb del [tag]` | 删除节点或中转并清理端口规则 |
+| `sb bbr` | 一键开启 TCP BBR + fq |
+| `sb whitelist [端口] [IP...]` | 配置 UFW 端口来源 IP 白名单 |
+| `sb start \| stop \| restart \| status` | 服务启停与状态 |
+| `sb log \| check` | 查看实时日志 / 校验配置 |
+| `sb update \| uninstall` | 更新核心与脚本 / 彻底卸载并清除全部数据 |
 
 ---
 
 ## 目录结构
 
 ```text
-/usr/local/bin/sing-box       # 官方 sing-box 核心二进制（独立存放，不冲突）
-/usr/local/bin/sb             # 本项目 CLI 管理脚本
-/etc/sing-box/config.json     # 基础配置 (log / direct outbound / route)
-/etc/sing-box/conf/*.json     # 节点与中转规则配置目录 (-C 自动合并加载)
-/etc/sing-box/meta/*.env      # 节点元数据 (权限 600，供 sb list/url/info 快速读取)
-/etc/sing-box/certs/          # 自签证书目录 (AnyTLS / Hysteria2 / TUIC / Trojan 共用)
+/usr/local/bin/sing-box              # sing-box 核心程序
+/usr/local/bin/sb                    # 管理脚本
+/etc/sing-box/config.json            # 基础配置
+/etc/sing-box/conf/*.json            # 节点与中转配置 (-C 合并加载)
+/etc/sing-box/meta/*.env             # 元数据 (权限 600)
+/etc/sing-box/certs/                 # 自签证书目录
+/etc/sysctl.d/99-sing-box-bbr.conf   # BBR 内核参数配置
 ```
-
-## 常见问题
-
-- **添加中转后连不上？**
-  依次排查：① 中转机安全组/面板是否放行中转端口；② 落地机安全组/防火墙是否放行中转机 IP；③ 中转机执行 `sb check` 和 `sb status` 确认服务正常。
 
 ## License
 

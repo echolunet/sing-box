@@ -164,29 +164,7 @@ install_sing_box() {
     ok "sing-box 安装成功: $("$SB_BIN" version | head -n1)"
 }
 
-clean_legacy_sb_aliases() {
-    # 自动清理可能冲突的旧 alias sb= 或 /usr/bin/sb
-    if [[ -L "/usr/bin/sb" || -f "/usr/bin/sb" ]]; then
-        rm -f /usr/bin/sb
-    fi
-
-    local rc cleaned=0
-    for rc in /root/.bashrc /root/.zshrc /etc/profile /etc/bash.bashrc; do
-        if [[ -f "$rc" ]] && grep -qE '^[[:space:]]*alias[[:space:]]+sb=' "$rc" 2>/dev/null; then
-            sed -i -E '/^[[:space:]]*alias[[:space:]]+sb=/d' "$rc"
-            cleaned=1
-        fi
-    done
-
-    unalias sb 2>/dev/null || true
-    hash -r 2>/dev/null || true
-    if [[ "$cleaned" -eq 1 ]]; then
-        warn "已自动清理旧的 alias sb=，若当前终端仍触发旧命令，重新登录或执行一次: unalias sb 2>/dev/null; hash -r"
-    fi
-}
-
 install_sb_cli() {
-    clean_legacy_sb_aliases
     rm -f "$SB_CTL"
 
     local script_dir=""
@@ -199,7 +177,9 @@ install_sb_cli() {
         install -m 755 "${script_dir}/sb.sh" "$SB_CTL"
     else
         info "下载管理脚本 sb ..."
-        curl -fsSL --max-time 30 "${GH_PROXY}${REPO_RAW}/sb.sh" -o "${SB_CTL}.tmp" \
+        local ts
+        ts=$(date +%s)
+        curl -fsSL --max-time 30 "${GH_PROXY}${REPO_RAW}/sb.sh?${ts}" -o "${SB_CTL}.tmp" \
             || err "下载 sb.sh 失败，请检查网络连接或使用 -p 参数"
         install -m 755 "${SB_CTL}.tmp" "$SB_CTL"
         rm -f "${SB_CTL}.tmp"
