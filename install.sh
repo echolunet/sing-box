@@ -177,10 +177,20 @@ install_sb_cli() {
         install -m 755 "${script_dir}/sb.sh" "$SB_CTL"
     else
         info "下载管理脚本 sb ..."
-        local ts
-        ts=$(date +%s)
-        curl -fsSL --max-time 30 "${GH_PROXY}${REPO_RAW}/sb.sh?${ts}" -o "${SB_CTL}.tmp" \
-            || err "下载 sb.sh 失败，请检查网络连接或使用 -p 参数"
+        local dl_ok=0
+        if [[ -z "$GH_PROXY" ]]; then
+            if curl -fsSL --max-time 30 -H "Accept: application/vnd.github.raw" \
+                "https://api.github.com/repos/echolunet/sing-box/contents/sb.sh" -o "${SB_CTL}.tmp" 2>/dev/null \
+                && [[ -s "${SB_CTL}.tmp" ]]; then
+                dl_ok=1
+            fi
+        fi
+        if [[ "$dl_ok" -eq 0 ]]; then
+            local ts
+            ts=$(date +%s)
+            curl -fsSL --max-time 30 "${GH_PROXY}${REPO_RAW}/sb.sh?${ts}" -o "${SB_CTL}.tmp" \
+                || err "下载 sb.sh 失败，请检查网络连接或使用 -p 参数"
+        fi
         install -m 755 "${SB_CTL}.tmp" "$SB_CTL"
         rm -f "${SB_CTL}.tmp"
     fi

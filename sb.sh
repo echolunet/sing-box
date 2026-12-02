@@ -15,6 +15,8 @@ META_DIR="${BASE_DIR}/meta"
 CERT_DIR="${BASE_DIR}/certs"
 SERVICE_FILE="/etc/systemd/system/sing-box.service"
 REPO_RAW="https://raw.githubusercontent.com/echolunet/sing-box/main"
+REPO_API="https://api.github.com/repos/echolunet/sing-box/contents"
+IN_MENU=0
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -1774,21 +1776,48 @@ cmd_whitelist() {
     fi
 }
 
+download_repo_file() {
+    local filename="$1"
+    local dest="$2"
+    if curl -fsSL --max-time 30 -H "Accept: application/vnd.github.raw" -H "Cache-Control: no-cache" \
+        "${REPO_API}/${filename}" -o "$dest" 2>/dev/null && [[ -s "$dest" ]]; then
+        return 0
+    fi
+    local ts
+    ts=$(date +%s)
+    curl -fsSL --max-time 30 "${REPO_RAW}/${filename}?${ts}" -o "$dest" && [[ -s "$dest" ]]
+}
+
 cmd_update() {
     echo "1) 更新 sing-box 核心与 sb 脚本 (保留全部配置)"
     echo "2) 仅更新 sb 管理脚本"
     read -rp "请选择 [默认 1]: " c
-    local ts
-    ts=$(date +%s)
     case "${c:-1}" in
         2)
-            curl -fsSL --max-time 30 "${REPO_RAW}/sb.sh?${ts}" -o "${SB_CTL}.tmp" || { err "下载失败"; return 1; }
+            download_repo_file "sb.sh" "${SB_CTL}.tmp" || { rm -f "${SB_CTL}.tmp"; err "下载失败"; return 1; }
             install -m 755 "${SB_CTL}.tmp" "$SB_CTL"
             rm -f "${SB_CTL}.tmp"
             ok "sb 脚本已更新到最新版本"
+            if [[ "$IN_MENU" -eq 1 ]]; then
+                info "正在自动重载新版面板 ..."
+                exec "$SB_CTL"
+            fi
             ;;
         *)
-            bash <(curl -fsSL "${REPO_RAW}/install.sh?${ts}") --no-default
+            local tmp_inst
+            tmp_inst=$(mktemp)
+            if download_repo_file "install.sh" "$tmp_inst"; then
+                bash "$tmp_inst" --no-default
+                rm -f "$tmp_inst"
+                if [[ "$IN_MENU" -eq 1 ]]; then
+                    info "正在自动重载新版面板 ..."
+                    exec "$SB_CTL"
+                fi
+            else
+                rm -f "$tmp_inst"
+                err "下载 install.sh 失败"
+                return 1
+            fi
             ;;
     esac
 }
@@ -2534,6 +2563,7 @@ count_entries() {
 }
 
 show_menu() {
+    IN_MENU=1
     while true; do
         local st_str ver_str bbr_str
         if systemctl is-active --quiet sing-box 2>/dev/null; then
