@@ -86,13 +86,10 @@ sb bbr
 sb relay
 ```
 
-按提示输入即可：
-- **本机监听端口**：回车随机，或填指定高位端口（如 `40001`）。
-- **落地机 IP / 端口**：填 US 的公网 IP 和第 1 步记下的端口（如 `30001`）。
-- **转发协议**：VLESS-Reality / AnyTLS / Trojan / VMess 选 `tcp`，Hysteria2 / TUIC 选 `udp`，Shadowsocks 选 `both`。
-- **粘贴落地机链接**：自动替换成 HK 的地址与中转端口并保存（如命名为 `HK-US`）。
+按提示操作即可：
+- **直接粘贴落地机分享链接**：自动识别落地机 IP、端口和协议（TCP / UDP），**同时自动生成并保存中转单节点链接**（只需回车选端口和节点名如 `HK-US`；若直接回车也可改为手动填 IP/端口）。
 
-> 命令行快捷模式：`sb relay 40001 <落地机IP> 30001 tcp`，之后可随时用 `sb link` 转换并保存链接。
+> 命令行快捷模式：`sb relay 'vless://...' [本机端口] [节点名]` 或 `sb relay 40001 <落地机IP> 30001 tcp`。
 
 **3. 查看并导入链接**
 
@@ -125,8 +122,8 @@ sb whitelist 30001 <HK公网IP>
 | | `sb add trojan [端口] [SNI]` | 添加 Trojan 节点（TCP/TLS，自动自签证书） |
 | | `sb add ss [端口]` | 添加 Shadowsocks 2022 节点（TCP+UDP） |
 | | `sb add vmess [端口] [路径]` | 添加 VMess + WebSocket 节点（TCP） |
-| **中转转发** | `sb relay [本机端口] [目标IP] [目标端口] [tcp\|udp\|both]` | 添加四层端口中转（兼容别名：`sb add door`） |
-| | `sb link` | 落地机链接 → 中转单节点链接转换器 |
+| **中转转发** | `sb relay [落地机链接] [本机端口] [名称]` | 粘贴落地链接一键添加中转并自动生成单节点链接（也支持手动 `sb relay <端口> <IP> <端口> [tcp\|udp\|both]`） |
+| | `sb link` | 事后补绑或改写中转单节点链接 |
 | **删除管理** | `sb del [tag]` | 删除指定节点或中转规则（不带参数进入列表选择） |
 | **安全加速** | `sb bbr` | 一键开启 TCP BBR + fq 拥塞控制 |
 | | `sb whitelist [端口] [IP...]` | 配置 UFW 端口来源 IP 白名单 |

@@ -213,6 +213,72 @@ trim_str() {
     printf '%s' "$s"
 }
 
+PARSED_SCHEME=""
+PARSED_HOST=""
+PARSED_PORT=""
+PARSED_NET=""
+
+parse_uri_target() {
+    local url
+    url=$(trim_str "$1")
+    PARSED_SCHEME="" PARSED_HOST="" PARSED_PORT="" PARSED_NET=""
+
+    [[ "$url" == *://* ]] || return 1
+    local scheme="${url%%://*}"
+    scheme=$(printf '%s' "$scheme" | tr '[:upper:]' '[:lower:]')
+    PARSED_SCHEME="$scheme"
+
+    case "$scheme" in
+        hysteria2|hy2|tuic) PARSED_NET="udp" ;;
+        ss|shadowsocks)     PARSED_NET="both" ;;
+        *)                  PARSED_NET="tcp" ;;
+    esac
+
+    if [[ "$scheme" == "vmess" ]]; then
+        local payload decoded
+        payload="${url#vmess://}"
+        decoded=$(printf '%s' "$payload" | base64 -d 2>/dev/null || true)
+        [[ -n "$decoded" && "$decoded" == \{* ]] || return 1
+        PARSED_HOST=$(printf '%s\n' "$decoded" | sed -nE 's/.*"add"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)
+        PARSED_PORT=$(printf '%s\n' "$decoded" | sed -nE 's/.*"port"[[:space:]]*:[[:space:]]*"?([0-9]+)"?.*/\1/p' | head -n1)
+        [[ -n "$PARSED_HOST" ]] && is_valid_port "$PARSED_PORT" || return 1
+        return 0
+    fi
+
+    local base after_at host_part rest
+    base="${url%%#*}"
+    [[ "$base" == *@* ]] || return 1
+    after_at="${base#*@}"
+
+    if [[ "$after_at" == \[* ]]; then
+        [[ "$after_at" == *\]* ]] || return 1
+        PARSED_HOST="${after_at#\[}"
+        PARSED_HOST="${PARSED_HOST%%\]*}"
+        rest="${after_at#*\]}"
+        if [[ "$rest" == :* ]]; then
+            rest="${rest#:}"
+            PARSED_PORT="${rest%%[!0-9]*}"
+        fi
+    else
+        host_part="${after_at%%[/?]*}"
+        if [[ "$host_part" == *:* ]]; then
+            PARSED_HOST="${host_part%%:*}"
+            PARSED_PORT="${host_part##*:}"
+        else
+            PARSED_HOST="$host_part"
+        fi
+    fi
+
+    if [[ -z "$PARSED_PORT" ]]; then
+        case "$scheme" in
+            vless|anytls|hysteria2|hy2|tuic|trojan) PARSED_PORT="443" ;;
+        esac
+    fi
+
+    [[ -n "$PARSED_HOST" ]] && is_valid_port "$PARSED_PORT" || return 1
+    return 0
+}
+
 rewrite_uri_for_relay() {
     local orig_url relay_host relay_port node_name
     orig_url=$(trim_str "$1")
@@ -900,32 +966,68 @@ cmd_add_relay() {
     check_core
     ensure_dirs
 
-    local local_port="${1:-}"
-    local target_host="${2:-}"
-    local target_port="${3:-}"
-    local net_mode="${4:-}"
-    local interactive=0
+    local local_port="" target_host="" target_port="" net_mode=""
+    local orig_url="" node_name="" my_host=""
 
-    if [[ -z "$local_port" || -z "$target_host" || -z "$target_port" ]]; then
-        interactive=1
-        echo -e "\n${BOLD}=== 添加中转转发 (四层原样透传，单层加密最高速) ===${PLAIN}"
-        if [[ -z "$local_port" ]]; then
+    # 模式 1: 命令行直接传落地机链接 -> sb relay <落地机链接> [本机端口] [节点名称]
+    if [[ "${1:-}" == *://* ]]; then
+        orig_url=$(trim_str "$1")
+        local_port="${2:-}"
+        node_name="${3:-}"
+        if ! parse_uri_target "$orig_url"; then
+            err "链接格式无法解析，请提供完整分享链接 (vless:// / anytls:// / hysteria2:// 等)"
+            return 1
+        fi
+        target_host="$PARSED_HOST"
+        target_port="$PARSED_PORT"
+        net_mode="$PARSED_NET"
+        [[ -n "$local_port" ]] || local_port=$(gen_random_port)
+        node_name="${node_name:-Relay-${local_port}}"
+        info "已自动识别落地机: ${PARSED_SCHEME} -> ${target_host}:${target_port} (${net_mode})"
+
+    # 模式 2: 命令行手动参数 -> sb relay <本机端口> <落地机IP> <落地机端口> [tcp|udp|both]
+    elif [[ -n "${1:-}" && -n "${2:-}" && -n "${3:-}" ]]; then
+        local_port="$1"
+        target_host="$2"
+        target_port="$3"
+        net_mode="${4:-tcp}"
+
+    # 模式 3: 交互模式 (优先粘贴落地机链接，自动识别并生成单节点链接)
+    else
+        echo -e "\n${BOLD}=== 添加中转转发 (粘贴落地链接自动识别并生成节点) ===${PLAIN}"
+        read -rp "粘贴落地机分享链接 (直接回车改为手动填 IP/端口): " orig_url
+        orig_url=$(trim_str "$orig_url")
+
+        if [[ -n "$orig_url" ]]; then
+            if ! parse_uri_target "$orig_url"; then
+                err "链接格式无法解析，请粘贴以 vless:// / anytls:// / hysteria2:// / tuic:// / trojan:// / ss:// / vmess:// 开头的完整链接"
+                return 1
+            fi
+            target_host="$PARSED_HOST"
+            target_port="$PARSED_PORT"
+            net_mode="$PARSED_NET"
+            info "已自动识别: ${PARSED_SCHEME} -> ${target_host}:${target_port} (${net_mode})"
+
             local default_port
             default_port=$(gen_random_port)
             read -rp "本机中转监听端口 [默认随机: ${default_port}]: " local_port
             local_port=${local_port:-$default_port}
-        fi
-        if [[ -z "$target_host" ]]; then
+
+            read -rp "给这个中转节点起个名字 [默认: Relay-${local_port}]: " node_name
+            node_name=${node_name:-Relay-${local_port}}
+        else
+            local default_port
+            default_port=$(gen_random_port)
+            read -rp "本机中转监听端口 [默认随机: ${default_port}]: " local_port
+            local_port=${local_port:-$default_port}
+
             read -rp "落地机 IP 或域名: " target_host
-        fi
-        if [[ -z "$target_port" ]]; then
             read -rp "落地机节点端口: " target_port
-        fi
-        if [[ -z "$net_mode" ]]; then
+
             echo "转发协议类型:"
-            echo "  1) 仅 TCP (推荐: VLESS+Reality / AnyTLS / Trojan / VMess 等)"
-            echo "  2) 仅 UDP (如 Hysteria2 / TUIC)"
-            echo "  3) TCP + UDP (如 Shadowsocks)"
+            echo "  1) 仅 TCP (VLESS+Reality / AnyTLS / Trojan / VMess)"
+            echo "  2) 仅 UDP (Hysteria2 / TUIC)"
+            echo "  3) TCP + UDP (Shadowsocks)"
             read -rp "请选择 [默认 1]: " net_choice
             case "${net_choice:-1}" in
                 2) net_mode="udp" ;;
@@ -933,8 +1035,6 @@ cmd_add_relay() {
                 *) net_mode="tcp" ;;
             esac
         fi
-    else
-        net_mode="${net_mode:-tcp}"
     fi
 
     is_valid_port "$local_port" || { err "无效本机端口: ${local_port}"; return 1; }
@@ -949,6 +1049,17 @@ cmd_add_relay() {
     if is_port_in_use "$local_port"; then
         err "本机端口 ${local_port} 已被占用，请更换端口"
         return 1
+    fi
+
+    local relay_url=""
+    if [[ -n "$orig_url" ]]; then
+        my_host=$(get_public_ip)
+        if [[ -z "$my_host" ]]; then
+            read -rp "未自动检测到公网 IP，请输入本机对外 IP 或域名: " my_host
+        fi
+        if [[ -n "$my_host" ]]; then
+            relay_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$local_port" "${node_name:-Relay-${local_port}}" || true)
+        fi
     fi
 
     local tag="relay-${local_port}"
@@ -988,7 +1099,6 @@ EOF
 EOF
     fi
 
-    local relay_url=""
     {
         write_kv TYPE "relay"
         write_kv TAG "$tag"
@@ -1009,39 +1119,12 @@ EOF
     open_firewall_port "$local_port" "$net_mode"
     ok "中转规则已生效: 本机 :${local_port} (${net_mode}) ---> ${target_host}:${target_port}"
 
-    if [[ "$interactive" -eq 1 ]]; then
+    if [[ -n "$relay_url" && "$relay_url" == *://* ]]; then
         echo ""
-        read -rp "可选：粘贴落地机的节点链接 (vless:// 等) 自动生成单节点中转链接，直接回车跳过: " orig_url
-        if [[ -n "$orig_url" ]]; then
-            local auto_ip my_host node_name
-            auto_ip=$(get_public_ip)
-            read -rp "本机对外公网 IP 或域名 [默认: ${auto_ip}]: " my_host
-            my_host=${my_host:-$auto_ip}
-            read -rp "给这个单节点起个名字 [默认: Relay-${local_port}]: " node_name
-            node_name=${node_name:-Relay-${local_port}}
-
-            if [[ -n "$my_host" ]]; then
-                if relay_url=$(rewrite_uri_for_relay "$orig_url" "$my_host" "$local_port" "$node_name") && [[ "$relay_url" == *://* ]]; then
-                    {
-                        write_kv TYPE "relay"
-                        write_kv TAG "$tag"
-                        write_kv PORT "$local_port"
-                        write_kv TARGET_HOST "$target_host"
-                        write_kv TARGET_PORT "$target_port"
-                        write_kv NETWORK "$net_mode"
-                        write_kv RELAY_URL "$relay_url"
-                    } > "$meta_file"
-                    chmod 600 "$meta_file"
-                    echo ""
-                    echo -e "${GREEN}中转单节点链接 (已保存，随时用 sb url 查看):${PLAIN}"
-                    echo "$relay_url"
-                else
-                    warn "未能解析该链接，请确认粘贴了完整链接 (如 vless:// / anytls:// 等)，稍后可在菜单选 5 重新生成"
-                fi
-            fi
-        fi
+        echo -e "${GREEN}中转单节点链接 (可直接导入客户端，随时用 sb url 查看):${PLAIN}"
+        echo "$relay_url"
     else
-        info "提示: 可运行 'sb link' 将落地机链接一键转换为中转单节点链接"
+        info "提示: 如需事后绑定或改写链接，可运行 'sb link'"
     fi
 }
 
@@ -1170,7 +1253,7 @@ cmd_url() {
         elif [[ "$TYPE" == "relay" ]]; then
             found=1
             echo -e "${YELLOW}[${TAG}]${PLAIN} (中转: :${PORT} -> ${TARGET_HOST}:${TARGET_PORT})"
-            echo -e "  ${DIM}尚未绑定落地链接，可在菜单选 5 或终端运行 'sb link' 生成并保存${PLAIN}"
+            echo -e "  ${DIM}尚未绑定落地链接，可运行 'sb link' 补绑单节点链接${PLAIN}"
             echo ""
         fi
     done
@@ -1340,15 +1423,17 @@ cmd_update() {
     echo "1) 更新 sing-box 核心与 sb 脚本 (保留全部配置)"
     echo "2) 仅更新 sb 管理脚本"
     read -rp "请选择 [默认 1]: " c
+    local ts
+    ts=$(date +%s)
     case "${c:-1}" in
         2)
-            curl -fsSL --max-time 30 "${REPO_RAW}/sb.sh" -o "${SB_CTL}.tmp" || { err "下载失败"; return 1; }
+            curl -fsSL --max-time 30 "${REPO_RAW}/sb.sh?${ts}" -o "${SB_CTL}.tmp" || { err "下载失败"; return 1; }
             install -m 755 "${SB_CTL}.tmp" "$SB_CTL"
             rm -f "${SB_CTL}.tmp"
             ok "sb 脚本已更新到最新版本"
             ;;
         *)
-            bash <(curl -fsSL "${REPO_RAW}/install.sh") --no-default
+            bash <(curl -fsSL "${REPO_RAW}/install.sh?${ts}") --no-default
             ;;
     esac
 }
@@ -1386,9 +1471,10 @@ cmd_help() {
   sb add vmess [端口] [路径]                添加 VMess + WebSocket 节点 (TCP/CDN 友好)
 
 中转转发:
-  sb relay [本机端口] [目标IP] [目标端口] [tcp|udp|both]
-                                           添加四层端口中转 (兼容别名: sb add door)
-  sb link                                  将落地机链接转为中转单节点链接
+  sb relay [落地机链接] [本机端口] [名称]   粘贴落地链接一键建中转并自动生成单节点链接
+  sb relay <本机端口> <目标IP> <目标端口> [tcp|udp|both]
+                                           手动指定参数添加四层端口中转
+  sb link                                  事后补绑或改写中转单节点链接
 
 安全与运维:
   sb del [tag]                             删除节点或中转
@@ -1487,11 +1573,10 @@ show_menu() {
         echo -e "  ${GREEN}2.${PLAIN} 查看分享链接"
         echo -e "  ${GREEN}3.${PLAIN} 添加代理节点"
         echo -e "  ${GREEN}4.${PLAIN} 添加中转转发"
-        echo -e "  ${GREEN}5.${PLAIN} 生成中转单节点链接"
-        echo -e "  ${GREEN}6.${PLAIN} 删除节点或中转"
-        echo -e "  ${GREEN}7.${PLAIN} 服务管理"
-        echo -e "  ${GREEN}8.${PLAIN} BBR 与白名单"
-        echo -e "  ${GREEN}9.${PLAIN} 更新核心 / 脚本"
+        echo -e "  ${GREEN}5.${PLAIN} 删除节点或中转"
+        echo -e "  ${GREEN}6.${PLAIN} 服务管理"
+        echo -e "  ${GREEN}7.${PLAIN} BBR 与白名单"
+        echo -e "  ${GREEN}8.${PLAIN} 更新核心 / 脚本"
         echo -e "  ${RED}0.${PLAIN} 卸载 sing-box"
         echo -e "  ${DIM}q. 退出菜单${PLAIN}"
         echo -e "${CYAN}======================================================${PLAIN}"
@@ -1502,11 +1587,11 @@ show_menu() {
             2|"sb url"|url)         cmd_url || true ;;
             3|"sb add"|add)         menu_add_node || true ;;
             4|"sb relay"|relay)     cmd_add_relay || true ;;
-            5|"sb link"|link)       cmd_link || true ;;
-            6|"sb del"|del)         cmd_del || true ;;
-            7|"sb status"|status)   menu_service || true ;;
-            8|"sb bbr"|bbr)         menu_security || true ;;
-            9|"sb update"|update)   cmd_update || true ;;
+            5|"sb del"|del)         cmd_del || true ;;
+            6|"sb status"|status)   menu_service || true ;;
+            7|"sb bbr"|bbr)         menu_security || true ;;
+            8|"sb update"|update)   cmd_update || true ;;
+            "sb link"|link)         cmd_link || true ;;
             0|"sb uninstall")       cmd_uninstall || true; [[ -x "$SB_CTL" ]] || exit 0 ;;
             q|Q|exit)               exit 0 ;;
             *) warn "无效选项: ${opt}" ;;
