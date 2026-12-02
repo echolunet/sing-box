@@ -2312,10 +2312,11 @@ menu_manage_single_item() {
 
         echo ""
         echo -e "${CYAN}──${PLAIN} ${BOLD}${TAG}${PLAIN} ${DIM}${proto} · ${summary}${PLAIN}"
-        echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 分享链接      ${GREEN}4.${PLAIN} ${edit_label}"
-        echo -e "  ${GREEN}2.${PLAIN} 完整参数      ${RED}5.${PLAIN} 删除"
+        echo -e "  ${GREEN}1.${PLAIN} 分享链接"
+        echo -e "  ${GREEN}2.${PLAIN} 完整参数"
         echo -e "  ${GREEN}3.${PLAIN} 修改端口"
+        echo -e "  ${GREEN}4.${PLAIN} ${edit_label}"
+        echo -e "  ${RED}5.${PLAIN} 删除"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${DIM}0 上一层  m 主菜单  q 退出${PLAIN}"
         read -rp "请选择: " ch
@@ -2441,10 +2442,13 @@ menu_manage_items() {
 menu_add_node() {
     echo ""
     echo -e "${CYAN}──${PLAIN} ${BOLD}添加节点${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
-    echo -e "  ${GREEN}1.${PLAIN} VLESS+REALITY  ${DIM}TCP${PLAIN}     ${GREEN}5.${PLAIN} Trojan     ${DIM}TCP${PLAIN}"
-    echo -e "  ${GREEN}2.${PLAIN} AnyTLS         ${DIM}TCP${PLAIN}     ${GREEN}6.${PLAIN} SS-2022    ${DIM}TCP+UDP${PLAIN}"
-    echo -e "  ${GREEN}3.${PLAIN} Hysteria2      ${DIM}UDP${PLAIN}     ${GREEN}7.${PLAIN} VMess+WS   ${DIM}TCP${PLAIN}"
-    echo -e "  ${GREEN}4.${PLAIN} TUIC v5        ${DIM}UDP${PLAIN}"
+    echo -e "  ${GREEN}1.${PLAIN} VLESS + REALITY  ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}2.${PLAIN} AnyTLS           ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}3.${PLAIN} Hysteria2        ${DIM}UDP${PLAIN}"
+    echo -e "  ${GREEN}4.${PLAIN} TUIC v5          ${DIM}UDP${PLAIN}"
+    echo -e "  ${GREEN}5.${PLAIN} Trojan           ${DIM}TCP${PLAIN}"
+    echo -e "  ${GREEN}6.${PLAIN} SS-2022          ${DIM}TCP+UDP${PLAIN}"
+    echo -e "  ${GREEN}7.${PLAIN} VMess + WS       ${DIM}TCP${PLAIN}"
     echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
     echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
     read -rp "请选择 [1-7]: " ch
@@ -2466,9 +2470,11 @@ menu_service() {
     while true; do
         echo ""
         echo -e "${CYAN}──${PLAIN} ${BOLD}服务管理${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 重启服务      ${GREEN}4.${PLAIN} 查看日志"
-        echo -e "  ${GREEN}2.${PLAIN} 停止服务      ${GREEN}5.${PLAIN} 校验配置"
+        echo -e "  ${GREEN}1.${PLAIN} 重启服务"
+        echo -e "  ${GREEN}2.${PLAIN} 停止服务"
         echo -e "  ${GREEN}3.${PLAIN} 运行状态"
+        echo -e "  ${GREEN}4.${PLAIN} 查看日志"
+        echo -e "  ${GREEN}5.${PLAIN} 校验配置"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
         read -rp "请选择 [1-5]: " ch
@@ -2492,7 +2498,8 @@ menu_security() {
     while true; do
         echo ""
         echo -e "${CYAN}──${PLAIN} ${BOLD}BBR / 白名单${PLAIN} ${CYAN}──────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 开启 BBR      ${GREEN}2.${PLAIN} 端口 IP 白名单"
+        echo -e "  ${GREEN}1.${PLAIN} 开启 BBR"
+        echo -e "  ${GREEN}2.${PLAIN} 端口 IP 白名单"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${DIM}0 主菜单  q 退出${PLAIN}"
         read -rp "请选择 [1-2]: " ch
@@ -2548,11 +2555,15 @@ show_menu() {
         echo -e "${CYAN}──${PLAIN} ${BOLD}sing-box${PLAIN} ${CYAN}──────────────────────────────────${PLAIN}"
         echo -e "  ${st_str}  ${CYAN}v${ver_str}${PLAIN}  BBR:${bbr_str}  节点:${BOLD}${MENU_NODE_COUNT}${PLAIN}  中转:${BOLD}${MENU_RELAY_COUNT}${PLAIN}"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${GREEN}1.${PLAIN} 节点与中转     ${GREEN}4.${PLAIN} 服务管理"
-        echo -e "  ${GREEN}2.${PLAIN} 添加节点       ${GREEN}5.${PLAIN} BBR / 白名单"
-        echo -e "  ${GREEN}3.${PLAIN} 添加中转       ${GREEN}6.${PLAIN} 更新核心/脚本"
-        echo -e "  ${RED}0.${PLAIN} 彻底卸载       ${DIM}q. 退出${PLAIN}"
+        echo -e "  ${GREEN}1.${PLAIN} 节点与中转"
+        echo -e "  ${GREEN}2.${PLAIN} 添加节点"
+        echo -e "  ${GREEN}3.${PLAIN} 添加中转"
+        echo -e "  ${GREEN}4.${PLAIN} 服务管理"
+        echo -e "  ${GREEN}5.${PLAIN} BBR / 白名单"
+        echo -e "  ${GREEN}6.${PLAIN} 更新核心 / 脚本"
+        echo -e "  ${RED}0.${PLAIN} 彻底卸载"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
+        echo -e "  ${DIM}q 退出${PLAIN}"
         read -rp "请选择: " opt
 
         case "$opt" in
