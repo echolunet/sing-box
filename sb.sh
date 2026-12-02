@@ -2249,25 +2249,37 @@ EOF
 # 交互式菜单
 # ------------------------------------------------------------------------------
 
-# 返回值: 0=留在当前菜单, 2=直接回主菜单; q 退出程序
+# 返回值: 0=留在当前层, 1=返回上一层, 2=直接回主菜单; q 退出程序
 pause_prompt() {
-    local mode="${1:-sub}"
+    local mode="${1:-l1}" # main | l1 | l2
     echo ""
     local ans=""
-    if [[ "$mode" == "main" ]]; then
-        read -rp "按回车返回主菜单，输入 q 退出: " ans
-        case "$ans" in
-            q|Q|exit) exit 0 ;;
-            *)        return 0 ;;
-        esac
-    else
-        read -rp "按回车继续，输入 m 返回主菜单，q 退出: " ans
-        case "$ans" in
-            q|Q|exit) exit 0 ;;
-            m|M)      return 2 ;;
-            *)        return 0 ;;
-        esac
-    fi
+    case "$mode" in
+        main)
+            read -rp "按回车返回主菜单，q 退出: " ans
+            case "$ans" in
+                q|Q|exit) exit 0 ;;
+                *)        return 0 ;;
+            esac
+            ;;
+        l2)
+            read -rp "按回车继续，0 返回上一层，m 返回主菜单，q 退出: " ans
+            case "$ans" in
+                q|Q|exit) exit 0 ;;
+                0|b|B)    return 1 ;;
+                m|M)      return 2 ;;
+                *)        return 0 ;;
+            esac
+            ;;
+        *)
+            read -rp "按回车继续，0/m 返回主菜单，q 退出: " ans
+            case "$ans" in
+                q|Q|exit) exit 0 ;;
+                0|b|B|m|M) return 2 ;;
+                *)        return 0 ;;
+            esac
+            ;;
+    esac
 }
 
 menu_manage_single_item() {
@@ -2297,7 +2309,7 @@ menu_manage_single_item() {
         fi
         echo -e "  ${RED}5.${PLAIN} 删除此项"
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
-        echo -e "  ${DIM}0. 返回列表   m. 主菜单   q. 退出${PLAIN}"
+        echo -e "  ${DIM}0. 返回上一层   m. 返回主菜单   q. 退出${PLAIN}"
         echo -e "${CYAN}──────────────────────────────────────────────${PLAIN}"
         read -rp "请输入选项: " ch
 
@@ -2305,13 +2317,15 @@ menu_manage_single_item() {
             1)
                 cmd_url "$cur_tag" || true
                 local pr=0
-                pause_prompt sub || pr=$?
+                pause_prompt l2 || pr=$?
+                [[ $pr -eq 1 ]] && return 0
                 [[ $pr -eq 2 ]] && return 2
                 ;;
             2)
                 cmd_info "$cur_tag" || true
                 local pr=0
-                pause_prompt sub || pr=$?
+                pause_prompt l2 || pr=$?
+                [[ $pr -eq 1 ]] && return 0
                 [[ $pr -eq 2 ]] && return 2
                 ;;
             3)
@@ -2320,7 +2334,8 @@ menu_manage_single_item() {
                     [[ -n "$EDITED_TAG" ]] && cur_tag="$EDITED_TAG"
                 fi
                 local pr=0
-                pause_prompt sub || pr=$?
+                pause_prompt l2 || pr=$?
+                [[ $pr -eq 1 ]] && return 0
                 [[ $pr -eq 2 ]] && return 2
                 ;;
             4)
@@ -2332,7 +2347,8 @@ menu_manage_single_item() {
                 fi
                 [[ -n "$EDITED_TAG" ]] && cur_tag="$EDITED_TAG"
                 local pr=0
-                pause_prompt sub || pr=$?
+                pause_prompt l2 || pr=$?
+                [[ $pr -eq 1 ]] && return 0
                 [[ $pr -eq 2 ]] && return 2
                 ;;
             5)
@@ -2341,7 +2357,7 @@ menu_manage_single_item() {
                     y|Y|yes|YES)
                         cmd_del "$cur_tag" || true
                         local pr=0
-                        pause_prompt sub || pr=$?
+                        pause_prompt l2 || pr=$?
                         [[ $pr -eq 2 ]] && return 2
                         return 0
                         ;;
@@ -2350,8 +2366,8 @@ menu_manage_single_item() {
                         ;;
                 esac
                 ;;
-            0|"") return 0 ;;
-            m|M)  return 2 ;;
+            0|b|B|"") return 0 ;;
+            m|M)      return 2 ;;
             q|Q|exit) exit 0 ;;
             *) warn "无效选项: ${ch}" ;;
         esac
@@ -2396,12 +2412,12 @@ menu_manage_items() {
         read -rp "请输入选项: " ch
 
         case "$ch" in
-            0|"") return 0 ;;
+            0|m|M|"") return 0 ;;
             q|Q|exit) exit 0 ;;
             a|A)
                 cmd_url || true
                 local pr=0
-                pause_prompt sub || pr=$?
+                pause_prompt l1 || pr=$?
                 [[ $pr -eq 2 ]] && return 0
                 ;;
             *)
@@ -2474,7 +2490,7 @@ menu_service() {
             *) warn "无效选项"; continue ;;
         esac
         local pr=0
-        pause_prompt sub || pr=$?
+        pause_prompt l1 || pr=$?
         [[ $pr -eq 2 ]] && return 0
     done
 }
@@ -2499,7 +2515,7 @@ menu_security() {
             *) warn "无效选项"; continue ;;
         esac
         local pr=0
-        pause_prompt sub || pr=$?
+        pause_prompt l1 || pr=$?
         [[ $pr -eq 2 ]] && return 0
     done
 }
