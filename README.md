@@ -57,33 +57,33 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
 
 ---
 
-## 中转转发（以 HK 拉 US 为例）
+## 中转转发
 
 中转机可同时保留自己的独立节点，并通过四层 `direct` 透传拉取落地机（单层加密、零二次握手损耗），客户端直接导入普通单节点即可：
 
 ```text
-直连中转机:  客户端 ──▶ HK:20001 (节点) ──▶ 互联网 (HK 出口)
-中转拉落地:  客户端 ──▶ HK:40001 (direct) ──▶ US:30001 (节点) ──▶ 互联网 (US 出口)
+直连中转:  客户端 ──▶ 中转机:20001 (节点) ──▶ 互联网 (中转机出口)
+中转落地:  客户端 ──▶ 中转机:40001 (direct) ──▶ 落地机:30001 (节点) ──▶ 互联网 (落地机出口)
 ```
 
-1. **落地机（US）安装并复制链接**
+1. **落地机安装并复制链接**
    ```bash
    bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
    sb bbr && sb url
    ```
 
-2. **中转机（HK）安装并添加中转**
+2. **中转机安装并添加中转**
    ```bash
    bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
    sb bbr && sb relay
    ```
-   粘贴第 1 步的落地机分享链接，脚本会自动识别落地机 IP、端口与协议，回车选定监听端口和名称（如 `HK-US`）后，直接生成并保存中转单节点链接。
+   粘贴第 1 步的落地机分享链接，脚本会自动识别落地机 IP、端口与协议，回车选定监听端口和节点名称后，直接生成并保存中转单节点链接。
    - 命令行一行完成：`sb relay 'vless://...' [本机端口] [节点名]`
    - 手动指定参数：`sb relay 40001 <落地机IP> 30001 tcp`
 
 3. **查看全部链接 / （可选）配置落地机白名单**
-   - 在 HK 运行 `sb url` 即可同时获取 HK 独立节点与 `HK-US` 中转节点。
-   - 在 US 运行 `sb whitelist 30001 <HK公网IP>` 让落地端口仅允许中转机访问（自动保留 SSH 端口）。
+   - 在中转机运行 `sb url` 即可同时获取中转机独立节点与中转落地单节点。
+   - 在落地机运行 `sb whitelist 30001 <中转机IP>` 让落地端口仅允许中转机访问（自动保留 SSH 端口）。
 
 ---
 
