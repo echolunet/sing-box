@@ -2582,7 +2582,7 @@ menu_manage_items() {
         done
 
         if [[ ${#items[@]} -eq 0 ]]; then
-            echo -e "  ${DIM}(暂无配置，返回主菜单选 2 或 3 添加)${PLAIN}"
+            echo -e "  ${DIM}(暂无配置，输入 0 返回主菜单后添加)${PLAIN}"
         fi
         echo -e "${DIM}──────────────────────────────────────────────${PLAIN}"
         echo -e "  ${DIM}[编号] 管理  a 全部链接  0 主菜单  q 退出${PLAIN}"

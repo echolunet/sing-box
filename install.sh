@@ -111,6 +111,14 @@ detect_arch() {
     esac
 }
 
+is_musl_libc() {
+    [ -f /etc/alpine-release ] && return 0
+    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
+        return 0
+    fi
+    return 1
+}
+
 install_deps() {
     missing=""
     command -v bash >/dev/null 2>&1    || missing="$missing bash"
@@ -223,18 +231,31 @@ get_latest_version() {
 install_sing_box() {
     arch=$(detect_arch)
     ver=$(get_latest_version)
-
-    info "准备安装 sing-box v${ver} (linux-${arch}) ..."
-    dl_url="${GH_PROXY}https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-linux-${arch}.tar.gz"
+    suffix=""
+    if is_musl_libc; then
+        suffix="-musl"
+    fi
 
     TMP_DIR=$(mktemp -d)
+    pkg_name="sing-box-${ver}-linux-${arch}${suffix}"
+    dl_url="${GH_PROXY}https://github.com/SagerNet/sing-box/releases/download/v${ver}/${pkg_name}.tar.gz"
+    info "准备安装 sing-box v${ver} (linux-${arch}${suffix}) ..."
 
-    curl -fL --progress-bar --max-time 180 "$dl_url" -o "${TMP_DIR}/sing-box.tar.gz" \
-        || err "下载 sing-box 失败: ${dl_url}"
+    if ! curl -fL --progress-bar --max-time 180 "$dl_url" -o "${TMP_DIR}/sing-box.tar.gz"; then
+        if [ -n "$suffix" ]; then
+            warn "未找到 musl 构建包，回退尝试标准 linux-${arch} 构建包 ..."
+            pkg_name="sing-box-${ver}-linux-${arch}"
+            dl_url="${GH_PROXY}https://github.com/SagerNet/sing-box/releases/download/v${ver}/${pkg_name}.tar.gz"
+            curl -fL --progress-bar --max-time 180 "$dl_url" -o "${TMP_DIR}/sing-box.tar.gz" \
+                || err "下载 sing-box 失败: ${dl_url}"
+        else
+            err "下载 sing-box 失败: ${dl_url}"
+        fi
+    fi
 
     tar -xzf "${TMP_DIR}/sing-box.tar.gz" -C "$TMP_DIR"
     rm -f "${TMP_DIR}/sing-box.tar.gz"
-    extracted="${TMP_DIR}/sing-box-${ver}-linux-${arch}/sing-box"
+    extracted="${TMP_DIR}/${pkg_name}/sing-box"
     [ -f "$extracted" ] || extracted=$(find "$TMP_DIR" -type f -name "sing-box" | head -n1)
     [ -f "$extracted" ] || err "解压后未找到 sing-box 二进制文件"
 
@@ -247,7 +268,12 @@ install_sing_box() {
     rm -rf "$TMP_DIR"
     TMP_DIR=""
 
-    ok "sing-box 安装成功: $("$SB_BIN" version | head -n1)"
+    ver_out=$("$SB_BIN" version 2>&1 | head -n1 || true)
+    if ! "$SB_BIN" version >/dev/null 2>&1; then
+        err "sing-box 二进制无法在当前系统运行 (${ver_out})"
+    fi
+
+    ok "sing-box 安装成功: ${ver_out}"
 }
 
 clean_conflicting_sb() {
