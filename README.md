@@ -4,20 +4,25 @@
 
 ## 1. 核心特性
 
+- **全平台兼容**：同时支持 **systemd**（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch）与 **OpenRC**（**Alpine Linux**）。
 - **零重依赖**：不依赖 `jq` / Caddy，独立管理命令 `sb`。
 - **配置隔离**：基于 `sing-box -C /etc/sing-box/conf`，改动前自动校验、失败自动回滚。
 - **主流免域名协议**：覆盖 7 种常用协议，TLS 协议自动签发 ECDSA 自签证书。
 - **一键四层中转**：粘贴落地机链接自动识别地址/端口/协议，同步生成客户端直连的单节点链接。
-- **彻底卸载**：一键清除核心、配置、证书、systemd 服务、BBR 配置及防火墙端口规则。
+- **彻底卸载**：一键清除核心、配置、证书、系统服务、BBR 配置及防火墙端口规则。
 
 ## 2. 快速安装
 
 ### 2.1 默认安装
 
-在 Linux（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch）以 `root` 执行：
+在 Linux（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch / **Alpine**）以 `root` 执行：
 
 ```bash
+# Debian / Ubuntu / CentOS / Arch 等
 bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
+
+# Alpine Linux (极简系统无需预先安装 bash/curl，直接用自带 wget + sh)
+wget -qO- https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh | sh
 ```
 
 首次安装会自动创建默认 **VLESS + REALITY** 节点并输出链接，随时输入 `sb` 打开面板。
@@ -25,17 +30,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
 ### 2.2 高级安装选项
 
 ```bash
-# 使用 wget 安装
-bash <(wget -qO- https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh)
-
 # 指定 sing-box 版本
-bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) -v 1.12.0
+curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh | sh -s -- -v 1.12.0
 
 # 使用 GitHub 加速前缀
-bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) -p https://ghfast.top/
+curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh | sh -s -- -p https://ghfast.top/
 
 # 仅安装核心与 sb，不创建默认节点
-bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh) --no-default
+curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/install.sh | sh -s -- --no-default
 ```
 
 ## 3. 使用方式
@@ -127,6 +129,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/echolunet/sing-box/main/inst
 /etc/sing-box/meta/*.env             # 元数据 (600)
 /etc/sing-box/certs/                 # 自签证书
 /etc/sysctl.d/99-sing-box-bbr.conf   # BBR 配置
+/etc/init.d/sing-box                 # OpenRC 服务脚本 (Alpine)
+/var/log/sing-box/sing-box.log       # 运行日志 (Alpine)
 ```
 
 ## License

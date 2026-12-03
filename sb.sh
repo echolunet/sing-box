@@ -14,9 +14,12 @@ CONF_DIR="${BASE_DIR}/conf"
 META_DIR="${BASE_DIR}/meta"
 CERT_DIR="${BASE_DIR}/certs"
 SERVICE_FILE="/etc/systemd/system/sing-box.service"
+OPENRC_FILE="/etc/init.d/sing-box"
+LOG_FILE="/var/log/sing-box/sing-box.log"
 REPO_RAW="https://raw.githubusercontent.com/echolunet/sing-box/main"
 REPO_API="https://api.github.com/repos/echolunet/sing-box/contents"
 IN_MENU=0
+INIT_SYS=""
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -43,6 +46,109 @@ ensure_dirs() {
 check_core() {
     [[ -x "$SB_BIN" ]] || { echo -e "${RED}[ERROR]${PLAIN} 未找到 ${SB_BIN}，请先运行 install.sh 安装" >&2; exit 1; }
     [[ -f "$MAIN_CONF" ]] || { echo -e "${RED}[ERROR]${PLAIN} 未找到基础配置 ${MAIN_CONF}" >&2; exit 1; }
+}
+
+detect_init_system() {
+    if [[ -n "$INIT_SYS" ]]; then
+        return 0
+    fi
+    if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+        INIT_SYS="systemd"
+    elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
+        INIT_SYS="openrc"
+    else
+        INIT_SYS="unknown"
+    fi
+}
+
+svc_is_active() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) systemctl is-active --quiet sing-box 2>/dev/null ;;
+        openrc)  rc-service sing-box status >/dev/null 2>&1 ;;
+        *)       return 1 ;;
+    esac
+}
+
+svc_start() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) systemctl start sing-box ;;
+        openrc)  rc-service sing-box start ;;
+        *)       err "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_stop() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) systemctl stop sing-box ;;
+        openrc)  rc-service sing-box stop ;;
+        *)       err "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_restart() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) systemctl restart sing-box ;;
+        openrc)  rc-service sing-box restart ;;
+        *)       err "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_status() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) systemctl status sing-box --no-pager || true ;;
+        openrc)  rc-service sing-box status || true ;;
+        *)       warn "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_logs_recent() {
+    local lines="${1:-30}"
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) journalctl -u sing-box -n "$lines" --no-pager || true ;;
+        openrc)
+            if [[ -f "$LOG_FILE" ]]; then
+                tail -n "$lines" "$LOG_FILE"
+            else
+                warn "暂无日志文件: ${LOG_FILE}"
+            fi
+            ;;
+        *) warn "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_logs_follow() {
+    detect_init_system
+    case "$INIT_SYS" in
+        systemd) journalctl -u sing-box -f --no-pager ;;
+        openrc)
+            mkdir -p "$(dirname "$LOG_FILE")"
+            touch "$LOG_FILE"
+            tail -n 30 -f "$LOG_FILE"
+            ;;
+        *) warn "未检测到 systemd 或 OpenRC" ;;
+    esac
+}
+
+svc_remove() {
+    detect_init_system
+    if [[ "$INIT_SYS" == "systemd" || -f "$SERVICE_FILE" ]]; then
+        systemctl stop sing-box 2>/dev/null || true
+        systemctl disable sing-box 2>/dev/null || true
+        rm -rf "$SERVICE_FILE" /etc/systemd/system/sing-box.service.d
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl reset-failed 2>/dev/null || true
+    fi
+    if [[ "$INIT_SYS" == "openrc" || -f "$OPENRC_FILE" ]]; then
+        rc-service sing-box stop 2>/dev/null || true
+        rc-update del sing-box default 2>/dev/null || true
+        rm -f "$OPENRC_FILE"
+    fi
 }
 
 # ------------------------------------------------------------------------------
@@ -106,7 +212,7 @@ gen_random_port() {
         if command -v shuf >/dev/null 2>&1; then
             p=$(shuf -i 20000-59999 -n 1)
         else
-            p=$(( (RANDOM % 40000) + 20000 ))
+            p=$(( ((RANDOM * 32768 + RANDOM) % 40000) + 20000 ))
         fi
         if ! is_port_in_use "$p"; then
             echo "$p"
@@ -180,11 +286,11 @@ validate_and_reload() {
     if ! "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR"; then
         return 1
     fi
-    systemctl restart sing-box
+    svc_restart
     sleep 0.8
-    if ! systemctl is-active --quiet sing-box; then
+    if ! svc_is_active; then
         warn "sing-box 启动失败，最近日志如下："
-        journalctl -u sing-box -n 15 --no-pager || true
+        svc_logs_recent 15
         return 1
     fi
     return 0
@@ -1736,11 +1842,15 @@ cmd_bbr() {
         return 0
     fi
 
+    mkdir -p /etc/sysctl.d
     cat > /etc/sysctl.d/99-sing-box-bbr.conf << 'EOF'
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 EOF
-    sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-sing-box-bbr.conf
+    sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-sing-box-bbr.conf >/dev/null 2>&1 || true
+    if command -v rc-update >/dev/null 2>&1; then
+        rc-update add sysctl boot >/dev/null 2>&1 || true
+    fi
     cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown")
     if [[ "$cc" == "bbr" ]]; then
         ok "TCP BBR 开启成功！"
@@ -1750,7 +1860,14 @@ EOF
 }
 
 cmd_whitelist() {
-    command -v ufw >/dev/null 2>&1 || { err "未安装 ufw，请先执行 apt install -y ufw"; return 1; }
+    if ! command -v ufw >/dev/null 2>&1; then
+        if command -v apk >/dev/null 2>&1; then
+            err "未安装 ufw，请先执行 apk add ufw"
+        else
+            err "未安装 ufw，请先执行 apt install -y ufw"
+        fi
+        return 1
+    fi
 
     local port="${1:-}"
     shift || true
@@ -1826,7 +1943,7 @@ cmd_update() {
             local tmp_inst
             tmp_inst=$(mktemp)
             if download_repo_file "install.sh" "$tmp_inst"; then
-                bash "$tmp_inst" --no-default
+                sh "$tmp_inst" --no-default
                 rm -f "$tmp_inst"
                 if [[ "$IN_MENU" -eq 1 ]]; then
                     info "正在自动重载新版面板 ..."
@@ -1871,7 +1988,7 @@ cmd_uninstall() {
     warn "即将彻底卸载 sing-box，并删除以下全部相关数据："
     echo "  - sing-box 核心程序与 sb 管理命令 (${SB_BIN}, ${SB_CTL})"
     echo "  - 全部节点/中转配置、元数据与自签证书 (${BASE_DIR})"
-    echo "  - systemd 服务文件与运行日志 (${SERVICE_FILE})"
+    echo "  - 系统服务文件与运行日志 (${SERVICE_FILE} / ${OPENRC_FILE})"
     echo "  - BBR 内核配置文件 (/etc/sysctl.d/99-sing-box-bbr.conf)"
     echo "  - 本脚本创建的节点/中转防火墙放行规则 (不影响 SSH)"
     echo ""
@@ -1897,12 +2014,8 @@ cmd_uninstall() {
         fi
     fi
 
-    # 2. 停止并移除 systemd 服务
-    systemctl stop sing-box 2>/dev/null || true
-    systemctl disable sing-box 2>/dev/null || true
-    rm -rf "$SERVICE_FILE" /etc/systemd/system/sing-box.service.d
-    systemctl daemon-reload 2>/dev/null || true
-    systemctl reset-failed 2>/dev/null || true
+    # 2. 停止并移除系统服务 (systemd / OpenRC)
+    svc_remove
 
     # 3. 删除 BBR 配置
     if [[ -f /etc/sysctl.d/99-sing-box-bbr.conf ]]; then
@@ -2528,9 +2641,9 @@ menu_service() {
         read -rp "请选择 [1-5]: " ch
         case "$ch" in
             1) check_core && validate_and_reload && ok "已重启 sing-box" || true ;;
-            2) systemctl stop sing-box && ok "已停止 sing-box" || true ;;
-            3) systemctl status sing-box --no-pager || true ;;
-            4) journalctl -u sing-box -n 30 --no-pager || true ;;
+            2) svc_stop && ok "已停止 sing-box" || true ;;
+            3) svc_status ;;
+            4) svc_logs_recent 30 ;;
             5) "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR" && ok "配置校验通过" || true ;;
             0|m|M|"") return 0 ;;
             q|Q|exit) exit 0 ;;
@@ -2585,7 +2698,7 @@ show_menu() {
     IN_MENU=1
     while true; do
         local st_str ver_str bbr_str
-        if systemctl is-active --quiet sing-box 2>/dev/null; then
+        if svc_is_active; then
             st_str="${GREEN}● 运行中${PLAIN}"
         else
             st_str="${RED}● 未运行${PLAIN}"
@@ -2668,11 +2781,11 @@ main() {
         del|rm)       cmd_del "$@" ;;
         bbr)          cmd_bbr ;;
         whitelist)    cmd_whitelist "$@" ;;
-        start)        systemctl start sing-box && ok "已启动 sing-box" ;;
-        stop)         systemctl stop sing-box && ok "已停止 sing-box" ;;
+        start)        svc_start && ok "已启动 sing-box" ;;
+        stop)         svc_stop && ok "已停止 sing-box" ;;
         restart)      check_core && validate_and_reload && ok "已重启 sing-box" ;;
-        status)       systemctl status sing-box --no-pager || true ;;
-        log)          journalctl -u sing-box -f --no-pager ;;
+        status)       svc_status ;;
+        log)          svc_logs_follow ;;
         check)        check_core && "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR" && ok "配置校验通过" ;;
         update)       cmd_update ;;
         uninstall)    cmd_uninstall ;;
