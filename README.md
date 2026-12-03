@@ -5,6 +5,7 @@
 ## 1. 核心特性
 
 - **全平台兼容**：同时支持 **systemd**（Debian / Ubuntu / CentOS / Rocky / Fedora / Arch）与 **OpenRC**（**Alpine Linux**）。
+- **低内存 / 省硬盘**：按机器内存自动配置 Go 运行时软上限（`GOMEMLIMIT` / `GOGC` / `madvdontneed=1`），安装仅拉取最小依赖并自动清包缓存，日志默认 `error` 级别且自动截断防撑爆硬盘。
 - **零重依赖**：不依赖 `jq` / Caddy，独立管理命令 `sb`。
 - **配置隔离**：基于 `sing-box -C /etc/sing-box/conf`，改动前自动校验、失败自动回滚。
 - **主流免域名协议**：覆盖 7 种常用协议，TLS 协议自动签发 ECDSA 自签证书。

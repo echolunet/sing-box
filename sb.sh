@@ -199,6 +199,10 @@ is_port_in_use() {
         if ss -tuln 2>/dev/null | awk '{print $5}' | grep -qE "(^|:)${port}$"; then
             return 0
         fi
+    elif command -v netstat >/dev/null 2>&1; then
+        if netstat -tuln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"; then
+            return 0
+        fi
     fi
     if grep -qE "\"listen_port\"[[:space:]]*:[[:space:]]*${port}([^0-9]|$)" "${CONF_DIR}"/*.json 2>/dev/null; then
         return 0
@@ -285,6 +289,13 @@ open_firewall_port() {
 validate_and_reload() {
     if ! "$SB_BIN" check -c "$MAIN_CONF" -C "$CONF_DIR"; then
         return 1
+    fi
+    if [[ -f "$LOG_FILE" ]]; then
+        local log_sz
+        log_sz=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+        if (( log_sz > 2097152 )); then
+            tail -n 200 "$LOG_FILE" > "${LOG_FILE}.tmp" 2>/dev/null && mv -f "${LOG_FILE}.tmp" "$LOG_FILE" || : > "$LOG_FILE"
+        fi
     fi
     svc_restart
     sleep 0.8

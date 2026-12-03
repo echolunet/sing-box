@@ -25,6 +25,8 @@ PIN_VERSION=""
 NO_DEFAULT=0
 INIT_SYS=""
 TMP_DIR=""
+GO_MEMLIMIT="128MiB"
+GO_GC="50"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -115,12 +117,18 @@ install_deps() {
     command -v curl >/dev/null 2>&1    || missing="$missing curl"
     command -v tar >/dev/null 2>&1     || missing="$missing tar"
     command -v openssl >/dev/null 2>&1 || missing="$missing openssl"
-    command -v ss >/dev/null 2>&1      || missing="$missing iproute2"
+    if ! command -v ss >/dev/null 2>&1 && ! command -v netstat >/dev/null 2>&1; then
+        if command -v apk >/dev/null 2>&1; then
+            missing="$missing iproute2-ss"
+        else
+            missing="$missing iproute2"
+        fi
+    fi
 
     missing=$(printf '%s' "$missing" | sed 's/^ *//')
     [ -n "$missing" ] || return 0
 
-    info "安装基础依赖: $missing"
+    info "安装最小基础依赖: $missing"
     if command -v apk >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         apk add --no-cache $missing ca-certificates
@@ -128,18 +136,43 @@ install_deps() {
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         # shellcheck disable=SC2086
-        apt-get install -y -qq $missing ca-certificates
+        apt-get install -y -qq --no-install-recommends $missing ca-certificates
+        apt-get clean >/dev/null 2>&1 || true
+        rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
     elif command -v dnf >/dev/null 2>&1; then
         # shellcheck disable=SC2086
-        dnf install -y -q $missing ca-certificates
+        dnf install -y -q --setopt=install_weak_deps=False $missing ca-certificates
+        dnf clean all >/dev/null 2>&1 || true
     elif command -v yum >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         yum install -y -q $missing ca-certificates
+        yum clean all >/dev/null 2>&1 || true
     elif command -v pacman >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         pacman -Sy --noconfirm --needed $missing ca-certificates
     else
         warn "未识别包管理器，请确保已手动安装: $missing"
+    fi
+}
+
+calc_mem_tuning() {
+    mem_mb=0
+    if [ -r /proc/meminfo ]; then
+        mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+        mem_mb=$((mem_kb / 1024))
+    fi
+    if [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -le 160 ]; then
+        GO_MEMLIMIT="32MiB"
+        GO_GC="20"
+    elif [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -le 320 ]; then
+        GO_MEMLIMIT="64MiB"
+        GO_GC="30"
+    elif [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -le 640 ]; then
+        GO_MEMLIMIT="128MiB"
+        GO_GC="50"
+    else
+        GO_MEMLIMIT="256MiB"
+        GO_GC="50"
     fi
 }
 
@@ -200,6 +233,7 @@ install_sing_box() {
         || err "下载 sing-box 失败: ${dl_url}"
 
     tar -xzf "${TMP_DIR}/sing-box.tar.gz" -C "$TMP_DIR"
+    rm -f "${TMP_DIR}/sing-box.tar.gz"
     extracted="${TMP_DIR}/sing-box-${ver}-linux-${arch}/sing-box"
     [ -f "$extracted" ] || extracted=$(find "$TMP_DIR" -type f -name "sing-box" | head -n1)
     [ -f "$extracted" ] || err "解压后未找到 sing-box 二进制文件"
@@ -208,7 +242,8 @@ install_sing_box() {
 
     mkdir -p /usr/local/bin
     rm -f "$SB_BIN"
-    install -m 755 "$extracted" "$SB_BIN"
+    mv -f "$extracted" "$SB_BIN" 2>/dev/null || install -m 755 "$extracted" "$SB_BIN"
+    chmod 755 "$SB_BIN"
     rm -rf "$TMP_DIR"
     TMP_DIR=""
 
@@ -280,7 +315,7 @@ init_config_and_service() {
         cat > "$MAIN_CONF" << 'EOF'
 {
   "log": {
-    "level": "warn",
+    "level": "error",
     "timestamp": true
   },
   "outbounds": [
@@ -299,6 +334,8 @@ EOF
         info "保留现有基础配置: ${MAIN_CONF}"
     fi
 
+    calc_mem_tuning
+
     if [ "$INIT_SYS" = "systemd" ]; then
         cat > "$SYSTEMD_FILE" << EOF
 [Unit]
@@ -309,20 +346,23 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+Environment=GOMEMLIMIT=${GO_MEMLIMIT}
+Environment=GOGC=${GO_GC}
+Environment=GODEBUG=madvdontneed=1
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 ExecStart=${SB_BIN} run -c ${MAIN_CONF} -C ${CONF_DIR}
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RestartSec=5s
-LimitNOFILE=infinity
+LimitNOFILE=65535
 
 [Install]
 WantedBy=multi-user.target
 EOF
         systemctl daemon-reload
         systemctl enable sing-box >/dev/null 2>&1
-        ok "已配置 systemd 服务 (多配置目录: ${CONF_DIR})"
+        ok "已配置 systemd 服务 (内存上限: ${GO_MEMLIMIT}, GOGC=${GO_GC})"
     else
         cat > "$OPENRC_FILE" << EOF
 #!/sbin/openrc-run
@@ -335,7 +375,11 @@ command_background="yes"
 pidfile="/run/\${RC_SVCNAME}.pid"
 output_log="${LOG_DIR}/sing-box.log"
 error_log="${LOG_DIR}/sing-box.log"
-rc_ulimit="-n 1048576"
+rc_ulimit="-n 65535"
+
+export GOMEMLIMIT="${GO_MEMLIMIT}"
+export GOGC="${GO_GC}"
+export GODEBUG="madvdontneed=1"
 
 depend() {
     need net
@@ -344,11 +388,19 @@ depend() {
 
 start_pre() {
     mkdir -p "${LOG_DIR}"
+    if [ -f "${LOG_DIR}/sing-box.log" ]; then
+        log_sz=\$(wc -c < "${LOG_DIR}/sing-box.log" 2>/dev/null || echo 0)
+        if [ "\$log_sz" -gt 2097152 ]; then
+            tail -n 200 "${LOG_DIR}/sing-box.log" > "${LOG_DIR}/sing-box.log.tmp" 2>/dev/null \
+                && mv -f "${LOG_DIR}/sing-box.log.tmp" "${LOG_DIR}/sing-box.log" \
+                || : > "${LOG_DIR}/sing-box.log"
+        fi
+    fi
 }
 EOF
         chmod 755 "$OPENRC_FILE"
         rc-update add sing-box default >/dev/null 2>&1 || true
-        ok "已配置 OpenRC 服务 (多配置目录: ${CONF_DIR})"
+        ok "已配置 OpenRC 服务 (内存上限: ${GO_MEMLIMIT}, GOGC=${GO_GC})"
     fi
 }
 
