@@ -164,7 +164,32 @@ install_sing_box() {
     ok "sing-box 安装成功: $("$SB_BIN" version | head -n1)"
 }
 
+clean_conflicting_sb() {
+    local p
+    for p in /usr/bin/sb /usr/sbin/sb /bin/sb; do
+        if [[ -L "$p" || -f "$p" ]]; then
+            rm -f "$p"
+        fi
+    done
+
+    local rc found_alias=0
+    for rc in /root/.bashrc /root/.zshrc /etc/profile /etc/bash.bashrc /etc/profile.d/*.sh; do
+        [[ -f "$rc" ]] || continue
+        if grep -qE '^[[:space:]]*alias[[:space:]]+sb=' "$rc" 2>/dev/null; then
+            sed -i -E '/^[[:space:]]*alias[[:space:]]+sb=/d' "$rc"
+            found_alias=1
+        fi
+    done
+
+    unalias sb 2>/dev/null || true
+    hash -r 2>/dev/null || true
+    if [[ "$found_alias" -eq 1 ]]; then
+        warn "已自动清理冲突的 alias sb=，若当前终端仍异常请执行一次: unalias sb 2>/dev/null; hash -r"
+    fi
+}
+
 install_sb_cli() {
+    clean_conflicting_sb
     rm -f "$SB_CTL"
 
     local script_dir=""
